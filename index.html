@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Repopolis: a git repository as a living island city</title>
+  <meta name="description" content="Every file is a building, every folder a district. Height is how often a file changed; lit windows are files changed recently." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="loading"><div class="spin"></div><p id="loading-text">Building the island…</p></div>
+
+  <header class="top sh">
+    <div class="title">
+      <button id="picker" class="k mono" aria-haspopup="listbox" aria-expanded="false"><span id="repo-url"></span> <span aria-hidden="true">▾</span></button>
+      <ul id="gallery" role="listbox" hidden></ul>
+      <h1 id="city-name"></h1>
+      <p id="sub"></p>
+    </div>
+    <div class="nums" id="nums"></div>
+  </header>
+
+  <div id="tags" class="sh"></div>
+  <div id="tip" role="tooltip" hidden></div>
+  <div class="key sh" id="key"></div>
+
+  <div class="modes sh" role="radiogroup" aria-label="Time of day">
+    <button role="radio" data-m="day">Day</button>
+    <button role="radio" data-m="evening">Evening</button>
+    <button role="radio" data-m="night">Night</button>
+  </div>
+
+  <footer class="time">
+    <div class="track">
+      <span class="now mono" id="now"></span>
+      <canvas id="bars" aria-label="Commits per month"></canvas>
+      <div class="yrs mono" id="yrs"></div>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

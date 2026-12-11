@@ -1,0 +1,26 @@
+[
+  {
+    "slug": "expressjs__express",
+    "name": "expressjs/express",
+    "commits": 6186,
+    "files": 216,
+    "first": "2009-06-26",
+    "last": "2026-11-03"
+  },
+  {
+    "slug": "vitejs__vite",
+    "name": "vitejs/vite",
+    "commits": 10027,
+    "files": 3036,
+    "first": "2020-04-20",
+    "last": "2026-12-11"
+  },
+  {
+    "slug": "facebook__react",
+    "name": "facebook/react",
+    "commits": 21848,
+    "files": 7311,
+    "first": "2013-05-28",
+    "last": "2026-12-10"
+  }
+]
