@@ -8,6 +8,32 @@ function isDynamic(o: THREE.Object3D | null) {
   return false;
 }
 
+/**
+ * A moving thing (a ship) keeps its own meshes so it can move, but its parts that share a material
+ * become one mesh: a ship is then three or four draws instead of a dozen.
+ */
+export function mergeGroup(group: THREE.Object3D) {
+  group.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), local = new THREE.Matrix4();
+  const sets = new Map<string, THREE.Mesh[]>();
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material)) return;
+    const g = m.geometry, key = [m.material.uuid, m.castShadow, m.receiveShadow, Object.keys(g.attributes).sort().join(","), g.index ? 1 : 0].join("|");
+    (sets.get(key) || sets.set(key, []).get(key)!).push(m);
+  });
+  for (const list of sets.values()) {
+    if (list.length < 2) continue;
+    const geos = list.map((m) => { const g = m.geometry.clone().applyMatrix4(local.multiplyMatrices(inverse, m.matrixWorld)); g.clearGroups(); return g; });
+    const geo = mergeGeometries(geos);
+    if (!geo) continue;
+    const out = new THREE.Mesh(geo, list[0].material);
+    out.castShadow = list[0].castShadow; out.receiveShadow = list[0].receiveShadow;
+    for (const m of list) m.removeFromParent();
+    group.add(out);
+  }
+}
+
 export function mergeStatic(scene: THREE.Scene) {
   scene.updateMatrixWorld(true);
   const groups = new Map<string, THREE.Mesh[]>();

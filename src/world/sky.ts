@@ -1,7 +1,7 @@
 // Real sky photos (Poly Haven HDRIs, CC0) light the scene and fill the background.
 import * as THREE from "three";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { DETAIL_LAYER, NOREFLECT_LAYER, type World } from "./context";
+import { DETAIL_LAYER, NOREFLECT_LAYER, ORDER, type World } from "./context";
 
 const cache = new Map<string, Promise<THREE.DataTexture>>();
 
@@ -22,6 +22,12 @@ function loadSky(name: string, cap: number) {
       if (m > cap) { const k = cap / m; HD[i] *= k; HD[i + 1] *= k; HD[i + 2] *= k; }
     }
     hdr.userData.sunPx = [bx, by];
+    // the numbers stay for reading the sun and the horizon; the graphics card gets a half-float copy, which old cards sample much faster
+    hdr.userData.pixels = HD;
+    const half = new Uint16Array(HD.length);
+    for (let i = 0; i < HD.length; i++) half[i] = THREE.DataUtils.toHalfFloat(Math.min(HD[i], 60000));
+    (hdr.image as { data: unknown }).data = half;
+    hdr.type = THREE.HalfFloatType;
     hdr.needsUpdate = true;
     return hdr;
   }));
@@ -33,8 +39,8 @@ export const toDir = (el: number, az: number) => new THREE.Vector3().setFromSphe
 export async function buildSky(w: World) {
   const { P, scene } = w;
   // phones get the 1k version of the sky photo (about a quarter of the download)
-  const hdr = await loadSky(w.quality === "low" ? `${P.hdr}_1k` : P.hdr, P.cap);
-  const { width: HW, height: HH, data: HD } = hdr.image as { width: number; height: number; data: Float32Array };
+  const hdr = await loadSky(w.tier.detail < 2 ? `${P.hdr}_1k` : P.hdr, P.cap);
+  const { width: HW, height: HH } = hdr.image as { width: number; height: number }, HD = hdr.userData.pixels as Float32Array;
   const [bx, by] = hdr.userData.sunPx as [number, number];
   const lonOf = (px: number) => (px / HW - 0.5) * Math.PI * 2; // three's equirect: angle = atan2(z, x)
   const latOf = (py: number) => (0.5 - py / HH) * Math.PI;    // row 0 = top of sky
@@ -43,9 +49,27 @@ export async function buildSky(w: World) {
   const view = new THREE.Vector3().subVectors(w.LOOK, w.camPos).setY(0).normalize();
   const wantAng = Math.atan2(view.z, view.x) + THREE.MathUtils.degToRad(P.sunAz);
   const rotY = -(wantAng - Math.atan2(srcSun.z, srcSun.x));
-  scene.background = hdr; scene.environment = hdr;
-  scene.backgroundRotation.set(0, rotY, 0); scene.environmentRotation.set(0, rotY, 0);
-  scene.backgroundIntensity = P.bg; scene.environmentIntensity = P.env;
+  scene.environment = hdr;
+  scene.environmentRotation.set(0, rotY, 0);
+  scene.environmentIntensity = P.env;
+  // The sky photo is shown on a dome that is drawn last, so only the pixels where sky is really visible are shaded
+  // (the built-in background paints the whole screen first, even when the city covers all of it).
+  if (!P.moon) {
+    const paint = new THREE.MeshBasicMaterial({ map: hdr, color: new THREE.Color(P.bg, P.bg, P.bg), side: THREE.DoubleSide, fog: false, depthWrite: false });
+    // with a haze colour of its own the far sea would end in a hard line against the photo, so the sky fades into the haze near the horizon
+    if (P.haze) {
+      const haze = new THREE.Color(P.haze[0]);
+      paint.onBeforeCompile = (sh) => {
+        sh.uniforms.uHaze = { value: haze };
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvUp = position.y / 40000.0;");
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vUp; uniform vec3 uHaze;").replace("#include <opaque_fragment>", "outgoingLight = mix(uHaze, outgoingLight, smoothstep(0.0, 0.3, vUp));\n#include <opaque_fragment>");
+      };
+    }
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(40000, 48, 24), paint);
+    dome.scale.x = -1; dome.rotation.y = Math.PI - rotY; // lines the photo up with the light it gives
+    dome.renderOrder = ORDER.sky; dome.frustumCulled = false; dome.userData.dynamic = true; dome.name = "sky";
+    scene.add(dome);
+  }
   const sunDir = srcSun.clone().applyEuler(new THREE.Euler(0, -rotY, 0)).normalize();
   if (P.moon) sunDir.copy(toDir(13, 232)); // the moon, low and in view
   if (sunDir.y < 0.12) sunDir.y = 0.12;     // keep shadows sensible when the sun is on the horizon
@@ -61,14 +85,20 @@ export async function buildSky(w: World) {
     fr += HD[i] * c; fg += HD[i + 1] * c; fb += HD[i + 2] * c; fn++;
   }
   const fogCol = new THREE.Color(fr / fn, fg / fn, fb / fn).multiplyScalar(P.bg * 0.85);
+  // the sky well above the horizon, for the simple sea's reflection
+  let zr = 0, zg = 0, zb = 0, zn = 0;
+  for (let px = 0; px < HW; px += 8) { const i = (Math.floor(HH * 0.22) * HW + px) * 4, l = Math.max(HD[i], HD[i + 1], HD[i + 2]), c = l > 1.2 ? 1.2 / l : 1; zr += HD[i] * c; zg += HD[i + 1] * c; zb += HD[i + 2] * c; zn++; }
+  if (P.haze) fogCol.set(P.haze[0]);
+  w.sky = { horizon: fogCol.clone().multiplyScalar(1 / 0.85), zenith: new THREE.Color(zr / zn, zg / zn, zb / zn).multiplyScalar(P.bg) };
+  if (P.haze) w.sky.horizon.set(P.haze[1]);
   scene.fog = new THREE.FogExp2(fogCol, P.fog / Math.sqrt(w.k));
 
   if (P.moon) nightSky(w);
 
   const sun = new THREE.DirectionalLight(P.keyCol, P.key);
   sun.position.copy(sunDir).multiplyScalar(600 * w.k);
-  sun.castShadow = w.quality === "high";
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.castShadow = w.tier.shadowMap > 0;
+  sun.shadow.mapSize.set(w.tier.shadowMap || 512, w.tier.shadowMap || 512);
   sun.shadow.camera.layers.enable(NOREFLECT_LAYER);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.35;
@@ -86,7 +116,9 @@ function nightSky(w: World) {
   gr.addColorStop(0, "#0a1230"); gr.addColorStop(0.45, "#16244d"); gr.addColorStop(0.52, "#2a3a68"); gr.addColorStop(0.56, "#3a4672"); gr.addColorStop(1, "#0d1428");
   g.fillStyle = gr; g.fillRect(0, 0, 4, 1024);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(40000, 32, 32), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false })));
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(40000, 32, 32), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = ORDER.sky; dome.userData.dynamic = true; dome.name = "sky";
+  scene.add(dome);
   const starPos: number[] = [];
   for (let i = 0; i < 2600; i++) { const v = toDir(4 + rnd() * 80, rnd() * 360).multiplyScalar(30000); starPos.push(v.x, v.y, v.z); }
   const stars = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(starPos, 3)),

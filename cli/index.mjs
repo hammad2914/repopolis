@@ -65,7 +65,9 @@ const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (path === "/cities/index.json") { res.writeHead(200, { "content-type": TYPES[".json"] }); return res.end("[]"); }
   if (path.startsWith("/cities/")) { res.writeHead(200, { "content-type": TYPES[".json"] }); return res.end(json); }
-  const file = normalize(join(dist, path === "/" ? "index.html" : path));
+  let file = normalize(join(dist, path === "/" ? "index.html" : path));
+  // the npm package leaves out the large sky photos to stay small; the 1k ones stand in for them
+  if (file.endsWith(".hdr") && !file.endsWith("_1k.hdr") && !existsSync(file)) file = file.replace(/\.hdr$/, "_1k.hdr");
   if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); return res.end("Not found"); }
   res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream" });
   res.end(readFileSync(file));

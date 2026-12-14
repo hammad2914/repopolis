@@ -16,11 +16,67 @@
     "last": "2026-12-11"
   },
   {
+    "slug": "sveltejs__svelte",
+    "name": "sveltejs/svelte",
+    "commits": 11652,
+    "files": 10437,
+    "first": "2016-11-15",
+    "last": "2026-12-11"
+  },
+  {
+    "slug": "vuejs__core",
+    "name": "vuejs/core",
+    "commits": 7363,
+    "files": 705,
+    "first": "2018-09-19",
+    "last": "2026-12-10"
+  },
+  {
     "slug": "facebook__react",
     "name": "facebook/react",
     "commits": 21848,
     "files": 7311,
     "first": "2013-05-28",
+    "last": "2026-12-10"
+  },
+  {
+    "slug": "tailwindlabs__tailwindcss",
+    "name": "tailwindlabs/tailwindcss",
+    "commits": 7003,
+    "files": 569,
+    "first": "2017-07-20",
+    "last": "2026-12-10"
+  },
+  {
+    "slug": "axios__axios",
+    "name": "axios/axios",
+    "commits": 2309,
+    "files": 536,
+    "first": "2014-08-18",
+    "last": "2026-12-08"
+  },
+  {
+    "slug": "fastify__fastify",
+    "name": "fastify/fastify",
+    "commits": 4966,
+    "files": 401,
+    "first": "2016-09-28",
+    "last": "2026-12-11"
+  },
+  {
+    "slug": "lodash__lodash",
+    "name": "lodash/lodash",
+    "commits": 7710,
+    "files": 160,
+    "first": "2009-10-25",
+    "last": "2026-09-11"
+  },
+  {
+    "slug": "prettier__prettier",
+    "name": "prettier/prettier",
+    "commits": 12220,
+    "files": 9880,
+    "first": "2016-11-29",
     "last": "2026-12-10"
   }
 ]

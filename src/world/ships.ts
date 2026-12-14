@@ -1,10 +1,12 @@
 // Ships and boats, built from lofted hulls rather than boxes.
 import * as THREE from "three";
 import { M, Q, S1, V, pickOf, shared, type World } from "./context";
+import { mergeGroup } from "./merge";
 
 /** hull lofted from cross-sections: flat sides and bottom, a pointed bow that rises a little */
 function hullGeometry(L: number, B: number, top: number, bottom: number, bowLen = 0.25, fine = 1.6) {
-  const NL = 48, NS = 16, pos: number[] = [], idx: number[] = [];
+  // cross-sections along the hull and points around each: far fewer on weak graphics cards (there are ~100 boats)
+  const NL = [12, 24, 48][cur.tier.detail], NS = [5, 8, 16][cur.tier.detail], pos: number[] = [], idx: number[] = [];
   const halfW = (t: number) => {
     if (t > 1 - bowLen) { const u = (t - (1 - bowLen)) / bowLen; return (B / 2) * Math.pow(Math.max(0, 1 - Math.pow(u, fine)), 0.75); }
     if (t < 0.05) return (B / 2) * (0.9 + 2 * t);
@@ -61,7 +63,7 @@ function block(g: THREE.Group, w: number, h: number, d: number, mat: THREE.Mater
 }
 
 function navLights(w: World, g: THREE.Group, L: number, B: number, top: number, mastH: number) {
-  if (!w.P.lamps) return;
+  if (!w.P.lamps || w.tier.detail === 0) return;
   const s = Math.max(0.12, L * 0.006);
   const dot = (c: string, x: number, y: number, z: number) => {
     const l = new THREE.Mesh(new THREE.SphereGeometry(s, 6, 4), shared(w, `nav${c}`, () => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(3) })));
@@ -87,12 +89,25 @@ function wake(w: World, g: THREE.Group, L: number, B: number, len: number) {
   m.position.set(0, -0.72, -L / 2 - len / 2 + 1); g.add(m);
 }
 
+/**
+ * Moving ships sail a circle around the island through their starting point, at sea speed.
+ * Their heading follows the circle; the direction (clockwise or not) comes from their starting heading.
+ */
 function place(w: World, g: THREE.Group, x: number, z: number, heading: number, speed: number) {
+  if (speed) mergeGroup(g);
   g.position.set(x, 0, z); g.rotation.y = heading; w.scene.add(g);
   if (speed) {
     g.userData.dynamic = true; // keeps its own meshes so it can move
-    const dir = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
-    w.movers.push((_t, dt) => g.position.addScaledVector(dir, speed * dt));
+    const r = Math.hypot(x, z), fwd = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
+    const spin = fwd.x * -z + fwd.z * x >= 0 ? 1 : -1; // matches the side the ship was pointing
+    let a = Math.atan2(z, x);
+    const step = (dt: number) => {
+      a += (spin * speed * dt) / r;
+      g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      g.rotation.y = Math.atan2(-Math.sin(a) * spin, Math.cos(a) * spin);
+    };
+    step(0);
+    w.movers.push((_t, dt) => step(dt));
   }
   return g;
 }
@@ -121,7 +136,7 @@ export function containerShip(w: World, x: number, z: number, heading: number, L
   block(g, B * 0.22, L * 0.06, L * 0.05, shipMat("#c23b22"), 0, top + L * 0.09, -L * 0.45); // funnel
   navLights(w, g, L, B, top, top + L * 0.14);
   if (moving) wake(w, g, L, B, L * 1.6);
-  return place(w, g, x, z, heading, moving ? 2.2 : 0);
+  return place(w, g, x, z, heading, moving ? 6 : 0);
 }
 
 export function ferry(w: World, x: number, z: number, heading: number, L: number, moving: boolean) {
@@ -138,7 +153,7 @@ export function ferry(w: World, x: number, z: number, heading: number, L: number
   block(g, B * 0.12, L * 0.06, B * 0.2, shipMat("#1f5d8c"), 0, top + L * 0.13, -L * 0.2);
   navLights(w, g, L, B, top, top + L * 0.16);
   if (moving) wake(w, g, L, B, L * 2.2);
-  return place(w, g, x, z, heading, moving ? 3.5 : 0);
+  return place(w, g, x, z, heading, moving ? 8 : 0);
 }
 
 export function yacht(w: World, x: number, z: number, heading: number, L: number, moving: boolean) {
@@ -157,7 +172,7 @@ export function yacht(w: World, x: number, z: number, heading: number, L: number
   }
   navLights(w, g, L, B, top, top + L * 0.17);
   if (moving) wake(w, g, L, B, L * 3);
-  return place(w, g, x, z, heading, moving ? 4 : 0);
+  return place(w, g, x, z, heading, moving ? 7 : 0);
 }
 
 export function sailboat(w: World, x: number, z: number, heading: number, L: number) {

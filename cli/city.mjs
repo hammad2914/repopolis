@@ -6,7 +6,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, basename } from "node:path";
 
-export const CITY_VERSION = 1;
+export const CITY_VERSION = 2;
+
+/** quarters since year 0: 2024-05-01 → 2024*4 + 1 */
+const quarterOf = (day) => Number(day.slice(0, 4)) * 4 + Math.floor((Number(day.slice(5, 7)) - 1) / 3);
 
 /** Turns "owner/repo", a GitHub URL or a local folder into { kind, url?, dir, name }. */
 export function parseSource(input) {
@@ -25,29 +28,33 @@ export function parseSource(input) {
 const git = (dir, args) => execFileSync("git", ["-c", "core.quotepath=off", ...args], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 30 });
 
 /** Clones (or refreshes) a remote repo into a cache folder. Blob contents are only fetched for the latest version. */
-export function fetchRemote(src, log = () => {}) {
-  const dir = join(tmpdir(), "repopolis-cache", src.name.replace(/[^\w.-]+/g, "__"));
-  if (existsSync(join(dir, ".git"))) {
+/**
+ * checkout = false downloads no file contents at all, only the history: for repos full of large images.
+ * File sizes then have to come from somewhere else (see buildCity's `sizes`).
+ */
+export function fetchRemote(src, log = () => {}, { checkout = true } = {}) {
+  const dir = join(tmpdir(), "repopolis-cache", src.name.replace(/[^\w.-]+/g, "__") + (checkout ? "" : "__nocheckout"));
+  if (existsSync(join(dir, ".git")) || existsSync(join(dir, "HEAD"))) {
     log(`Updating ${src.name}…`);
     git(dir, ["fetch", "--quiet", "--filter=blob:none", "origin"]);
-    git(dir, ["reset", "--quiet", "--hard", "FETCH_HEAD"]);
+    git(dir, ["reset", "--quiet", checkout ? "--hard" : "--soft", "FETCH_HEAD"]);
   } else {
     log(`Cloning ${src.name} (history only, no old file contents)…`);
     mkdirSync(dir, { recursive: true });
-    execFileSync("git", ["clone", "--quiet", "--filter=blob:none", "--single-branch", src.url, dir], { stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("git", ["clone", "--quiet", "--filter=blob:none", "--single-branch", ...(checkout ? [] : ["--no-checkout"]), src.url, dir], { stdio: ["ignore", "ignore", "inherit"] });
   }
   return dir;
 }
 
-function readFiles(dir) {
-  // "<mode> <type> <object> <size>\t<path>" separated by NUL
-  const out = git(dir, ["ls-tree", "-r", "-l", "-z", "HEAD"]);
+function readFiles(dir, sizes) {
+  // "<mode> <type> <object> <size>\t<path>" separated by NUL (no size column when the sizes are given)
+  const out = git(dir, ["ls-tree", "-r", ...(sizes ? [] : ["-l"]), "-z", "HEAD"]);
   const files = new Map();
   for (const entry of out.split("\0")) {
     if (!entry) continue;
-    const tab = entry.indexOf("\t"), [, type, , size] = entry.slice(0, tab).split(/\s+/);
+    const tab = entry.indexOf("\t"), [, type, , size] = entry.slice(0, tab).split(/\s+/), path = entry.slice(tab + 1);
     if (type !== "blob") continue; // skip submodules
-    files.set(entry.slice(tab + 1), { path: entry.slice(tab + 1), size: Number(size) || 0, commits: 0, born: null, last: null, authors: new Map() });
+    files.set(path, { path, size: sizes ? sizes.get(path) || 0 : Number(size) || 0, commits: 0, born: null, last: null, authors: new Map(), quarters: new Map() });
   }
   return files;
 }
@@ -69,7 +76,7 @@ function readHistory(dir, files, onProgress) {
         const key = (email || name).toLowerCase();
         const person = people.get(key) || { names: new Map(), email: email.toLowerCase(), commits: 0 };
         person.commits++; person.names.set(name, (person.names.get(name) || 0) + 1); people.set(key, person);
-        cur = { day, key };
+        cur = { day, key, q: quarterOf(day) };
         if (total % 2000 === 0) onProgress(total);
         return;
       }
@@ -80,6 +87,7 @@ function readHistory(dir, files, onProgress) {
       if (!f.born || cur.day < f.born) f.born = cur.day;
       if (!f.last || cur.day > f.last) f.last = cur.day;
       f.authors.set(cur.key, (f.authors.get(cur.key) || 0) + 1);
+      f.quarters.set(cur.q, (f.quarters.get(cur.q) || 0) + 1);
     });
     p.on("error", fail);
     p.on("close", (code) => (code === 0 ? done({ total, first, last, months, people }) : fail(new Error(`git log exited with ${code}`))));
@@ -110,20 +118,21 @@ function mergePeople(people) {
 }
 
 /** Builds the city data for a source. */
-export async function buildCity(input, { log = () => {} } = {}) {
+/** sizes: Map of path → bytes, from GitHub's API; when given, no file contents are downloaded */
+export async function buildCity(input, { log = () => {}, sizes = null } = {}) {
   const src = parseSource(input);
-  const dir = src.kind === "remote" ? fetchRemote(src, log) : src.dir;
+  const dir = src.kind === "remote" ? fetchRemote(src, log, { checkout: !sizes }) : src.dir;
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
   const head = git(dir, ["rev-parse", "HEAD"]).trim();
   log("Reading files…");
-  const files = readFiles(dir);
+  const files = readFiles(dir, sizes);
   log(`Reading history of ${files.size} files…`);
   const h = await readHistory(dir, files, (n) => log(`  ${n.toLocaleString("en-US")} commits read`));
   // files that only ever arrived through merge commits show no changes in `git log --name-only`; date them from a direct lookup
   const missed = [...files.values()].filter((f) => f.commits === 0);
   if (missed.length && missed.length < 2000) for (const f of missed) {
     const d = git(dir, ["log", "-1", "--diff-merges=first-parent", "--format=%aI", "--", f.path]).trim().slice(0, 10);
-    if (d) { f.commits = 1; f.born = f.last = d; }
+    if (d) { f.commits = 1; f.born = f.last = d; f.quarters.set(quarterOf(d), 1); }
   }
   const { list, rootOf } = mergePeople(h.people);
   const index = new Map(list.map((p, i) => [p.root, i]));
@@ -133,7 +142,10 @@ export async function buildCity(input, { log = () => {} } = {}) {
     const merged = new Map();
     for (const [k, c] of f.authors) { const i = index.get(rootOf(k)); merged.set(i, (merged.get(i) || 0) + c); }
     for (const [i, c] of merged) if (c > best && i < 200) { best = c; top = i; }
-    return { path: f.path, size: f.size, commits: f.commits, born: f.born, last: f.last, top };
+    // commits per quarter, as [quarter, count, quarter, count…] counted from the repo's first quarter: the history playback uses it
+    const q0 = quarterOf(h.first), q = [];
+    for (const [k, c] of [...f.quarters.entries()].sort((a, b) => a[0] - b[0])) q.push(k - q0, c);
+    return { path: f.path, size: f.size, commits: f.commits, born: f.born, last: f.last, top, q };
   }).sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
     version: CITY_VERSION,

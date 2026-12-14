@@ -2,7 +2,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { CityFile } from "../types";
-import { add, pickOf, Q, YUP, type Building, type World } from "./context";
+import { add, ORDER, pickOf, Q, S1, YUP, type Building, type World } from "./context";
+import { heightOf } from "./life";
 import { GREENS } from "./island";
 import { boxUV, type Mats } from "./materials";
 
@@ -82,12 +83,10 @@ export const ageLevel = (w: World, last: string) => {
   const y = (w.now - Date.parse(last)) / 3.156e10;
   return y < 1 ? 4 : y < 2 ? 3 : y < 4 ? 2 : y < 8 ? 1 : 0;
 };
-const LIT = [0.04, 0.14, 0.34, 0.6, 0.82];
 const faceQ = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((a) => new THREE.Quaternion().setFromAxisAngle(YUP, a));
-const CAR_COLS = ["#f2f2ef", "#f2f2ef", "#c9ccd1", "#1d1f24", "#1d1f24", "#7d838c", "#9b1d20", "#1f3c6e", "#e8e2d2", "#2f4a3a", "#f2c230"];
 
 export function buildCity(w: World, mats: Mats) {
-  const { SIZE, ROAD, scene, rnd, P } = w;
+  const { SIZE, ROAD, scene, rnd } = w;
   const tree = prepare(w.city.files);
   const districts: Cell<Dir>[] = [];
   squarify([...Object.values(tree.kids), { name: "(root)", kids: {}, files: tree.files, w: tree.files.reduce((s, f) => s + f.w, 0) }], -SIZE / 2, -SIZE / 2, SIZE, SIZE, districts);
@@ -112,12 +111,13 @@ export function buildCity(w: World, mats: Mats) {
     }
     return p;
   };
-  const put = (mat: THREE.Material, g: THREE.BufferGeometry, x: number, y: number, z: number) => {
-    (parts.get(mat) || parts.set(mat, []).get(mat)!).push(g.clone().translate(x, y, z));
+  const put = (mat: THREE.Material, g: THREE.BufferGeometry, x: number, y: number, z: number, bi: number) => {
+    const c = g.clone().translate(x, y, z);
+    c.setAttribute("aBuilding", new THREE.Float32BufferAttribute(new Float32Array(c.attributes.position.count).fill(bi), 1));
+    (parts.get(mat) || parts.set(mat, []).get(mat)!).push(c);
   };
   const building = (it: FileItem, cx: number, cz: number, bw: number, bd: number) => {
-    const f = it.f, h = 2.5 + Math.sqrt(f.commits) * 2.0;
-    const lit = P.lit ? LIT[ageLevel(w, f.last)] : 0;
+    const f = it.f, h = heightOf(f.commits), bi = w.buildings.length;
     const tower = h > 22, tiers = h > 45 ? 3 : h > 22 ? 2 : 1;
     const wallMat = pickOf(w, mats.walls);
     const b: Building = { file: f, group: it.group, top: new THREE.Vector3(), boxes: [] };
@@ -126,20 +126,20 @@ export function buildCity(w: World, mats: Mats) {
       const th = tiers === 1 ? h : t === 0 ? h * 0.55 : t === 1 ? h * (tiers === 2 ? 0.45 : 0.3) : h * 0.15;
       const mat = tower ? (rnd() < 0.7 ? mats.glass : mats.glassCopper) : wallMat;
       const { sides, top } = boxParts(tw, th, td);
-      put(mat, sides, cx, y + th / 2, cz);
-      put(mats.roof, top, cx, y + th / 2, cz);
+      put(mat, sides, cx, y + th / 2, cz, bi);
+      put(mats.roof, top, cx, y + th / 2, cz, bi);
       b.boxes.push(new THREE.Box3(new THREE.Vector3(cx - tw / 2, y, cz - td / 2), new THREE.Vector3(cx + tw / 2, y + th, cz + td / 2)));
       if (!tower) {
-        // real windows: recessed dark glass panes; the lit ones glow warm
+        // real windows: dark glass panes; which ones glow is decided in the shader from the building's lit share
         const sides: [number, number, number][] = [[0, td / 2, tw], [tw / 2, 0, td], [0, -td / 2, tw], [-tw / 2, 0, td]];
         sides.forEach(([ox, oz, len], s) => {
           const cols = Math.max(1, Math.floor(len / 1.05)), rows = Math.max(1, Math.floor(th / 1.15) - 1), step = len / cols;
           for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
             const local = new THREE.Vector3(-len / 2 + step * (k + 0.5), 0, 0.03).applyQuaternion(faceQ[s]);
-            add(w, rnd() < lit ? "winLit" : "win", new THREE.Vector3(cx + ox + local.x, y + 1.25 + r * 1.15, cz + oz + local.z), faceQ[s], new THREE.Vector3(0.5, 0.68, 1), rnd());
+            add(w, "win", new THREE.Vector3(cx + ox + local.x, y + 1.25 + r * 1.15, cz + oz + local.z), faceQ[s], new THREE.Vector3(0.5, 0.68, 1), rnd(), bi);
           }
           // shopfront band at street level
-          if (t === 0) add(w, "shop", new THREE.Vector3(cx + ox, 0.62, cz + oz).add(new THREE.Vector3(0, 0, 0.04).applyQuaternion(faceQ[s])), faceQ[s], new THREE.Vector3(len * 0.86, 0.9, 1));
+          if (t === 0) add(w, "shop", new THREE.Vector3(cx + ox, 0.62, cz + oz).add(new THREE.Vector3(0, 0, 0.04).applyQuaternion(faceQ[s])), faceQ[s], new THREE.Vector3(len * 0.86, 0.9, 1), undefined, bi);
         });
       }
       y += th; tw *= 0.8; td *= 0.8;
@@ -147,10 +147,10 @@ export function buildCity(w: World, mats: Mats) {
     // roof clutter: water tanks and AC units
     for (let i = 0, n = Math.max(1, Math.floor((tw * td) / 10)); i < n; i++) {
       const p = new THREE.Vector3(cx + (rnd() - 0.5) * tw * 0.7, y, cz + (rnd() - 0.5) * td * 0.7);
-      if (rnd() < 0.5) add(w, "tank", p.clone().setY(y + 0.45));
-      else add(w, "ac", p.clone().setY(y + 0.25), Q, new THREE.Vector3(0.6 + rnd() * 0.6, 0.5, 0.5 + rnd() * 0.5));
+      if (rnd() < 0.5) add(w, "tank", p.clone().setY(y + 0.45), Q, S1, undefined, bi);
+      else add(w, "ac", p.clone().setY(y + 0.25), Q, new THREE.Vector3(0.6 + rnd() * 0.6, 0.5, 0.5 + rnd() * 0.5), undefined, bi);
     }
-    if (h > 40) { add(w, "mast", new THREE.Vector3(cx, y + 2, cz)); add(w, "beacon", new THREE.Vector3(cx, y + 4.1, cz)); }
+    if (h > 40) { add(w, "mast", new THREE.Vector3(cx, y + 2, cz), Q, S1, undefined, bi); add(w, "beacon", new THREE.Vector3(cx, y + 4.1, cz), Q, S1, undefined, bi); }
     b.top.set(cx, y, cz);
     w.buildings.push(b);
   };
@@ -170,7 +170,7 @@ export function buildCity(w: World, mats: Mats) {
     const bw = dw - ROAD, bd = dd - ROAD;
     if (bw <= 1 || bd <= 1) continue;
     const blk = new THREE.Mesh(boxUV(new THREE.BoxGeometry(bw, 0.3, bd), bw, 0.3, bd), mats.block);
-    blk.position.set(x + dw / 2, 0.2, z + dd / 2); blk.receiveShadow = true; scene.add(blk);
+    blk.position.set(x + dw / 2, 0.2, z + dd / 2); blk.receiveShadow = true; blk.renderOrder = ORDER.pavement; scene.add(blk);
     const x0 = x + ROAD / 2, z0 = z + ROAD / 2, x1 = x + dw - ROAD / 2, z1 = z + dd - ROAD / 2, r2 = ROAD / 2;
     lanes.push([x0 - r2, z1 + r2, x1 + r2, z1 + r2], [x1 + r2, z0 - r2, x1 + r2, z1 + r2], [x0 - r2, z0 - r2, x1 + r2, z0 - r2], [x0 - r2, z0 - r2, x0 - r2, z1 + r2]);
     const edge: [number, number, number, number, number][] = [[x0, z1, x1, z1, 0], [x1, z0, x1, z1, 1], [x0, z0, x1, z0, 2], [x0, z0, x0, z1, 3]];
@@ -187,30 +187,12 @@ export function buildCity(w: World, mats: Mats) {
     }
     fill(dn.name === "(root)" ? { ...dn, kids: {} } : dn, x0 + 2.4, z0 + 2.4, x1 - x0 - 4.8, z1 - z0 - 4.8);
   }
+  const meshes: THREE.Mesh[] = [];
   for (const [mat, list] of parts) {
     const m = new THREE.Mesh(mergeGeometries(list), mat);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
+    meshes.push(m);
   }
-
-  // cars: shaped bodies, glass cabins, wheels; head and tail lights
-  const S1 = new THREE.Vector3(1, 1, 1);
-  for (const [ax, az, bx, bz] of lanes) {
-    const L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
-    for (let i = 0, n = Math.floor((L / 5.5) * (0.5 + rnd() * 0.6)); i < n; i++) {
-      const dir = rnd() < 0.5 ? 1 : -1, t = 2 + rnd() * (L - 4), lane = dir * (rnd() < 0.5 ? 0.95 : 2.1);
-      const p = new THREE.Vector3(ax + dx * t - dz * lane, 0.12, az + dz * t + dx * lane);
-      const q = new THREE.Quaternion().setFromAxisAngle(YUP, Math.atan2(dx * dir, dz * dir));
-      if (rnd() < 0.035) {
-        add(w, "bus", p, q, S1, pickOf(w, ["#f4f1ea", "#c8372d", "#1f5d8c"])); add(w, "busGlass", p, q);
-        add(w, "head", p.clone().add(new THREE.Vector3(0, 0.55, 2.62).applyQuaternion(q)), q, new THREE.Vector3(1.3, 1, 1));
-        add(w, "tail", p.clone().add(new THREE.Vector3(0, 0.55, -2.62).applyQuaternion(q)), q, new THREE.Vector3(1.3, 1, 1));
-        continue;
-      }
-      const sc = rnd() < 0.3 ? new THREE.Vector3(1.06, 1.22, 1.08) : S1;
-      add(w, "car", p, q, sc, pickOf(w, CAR_COLS));
-      add(w, "head", p.clone().add(new THREE.Vector3(0, 0.34 * sc.y, 0.84).applyQuaternion(q)), q);
-      add(w, "tail", p.clone().add(new THREE.Vector3(0, 0.4 * sc.y, -0.83).applyQuaternion(q)), q);
-    }
-  }
+  return { meshes, lanes };
 }

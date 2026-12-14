@@ -94,11 +94,14 @@ export function waterNormals() {
 
 /** the rest of the shared materials, made per build because some depend on the time of day */
 export function makeMaterials(w: World) {
-  colourOnly = w.quality === "low";
+  colourOnly = w.tier.detail === 0;
   const [glassMap, glassGlow] = glassTextures(w);
   const glass = new THREE.MeshStandardMaterial({ map: glassMap, metalness: 0.85, roughness: 0.07, envMapIntensity: 1.25, emissiveMap: glassGlow, emissive: "#ffc27a", emissiveIntensity: w.P.lit * 2.4 });
   const glassCopper = glass.clone(); glassCopper.color.set("#d9c7a8");
-  return {
+  // In a town the ground is most of the picture: pale paving, dark tarmac and green lawns, as seen from the air.
+  // (File cities keep the original darker paving, which their packed buildings mostly hide.)
+  const town = !!w.city.profile;
+  const out = {
     walls: [pbr("concrete_tile_facade", 3.2), pbr("brick_wall_001", 2.2), pbr("painted_plaster_wall", 3.4, "#efe3cf", false), pbr("painted_plaster_wall", 3.4, "#d9c2a5", false), pbr("concrete_tile_facade", 3.2, "#d8d2c8")],
     roof: pbr("concrete_tile_facade", 2.5, "#8d8a86"),
     asphalt: pbr("asphalt_02", 7),
@@ -107,8 +110,15 @@ export function makeMaterials(w: World) {
     paving: pbr("concrete_tile_facade", 2.2, "#cfc9bf"),
     seawall: pbr("concrete_tile_facade", 2, "#a9a399"),
     sand: pbr("coast_sand_01", 7, "#f3e6cf"),
-    grass: pbr("grass_ground", 6, "#b9c99a"),
+    grass: pbr("grass_ground", 6, "#b9c99a", false), // Poly Haven has no roughness map for this one
     glass, glassCopper,
   };
+  if (town) {
+    out.pavement.color.setRGB(3.7, 3.55, 3.3); // the tile photo is a dark one
+    out.paving.color.setRGB(5.2, 4.7, 3.9);
+    out.asphalt.color.setRGB(0.5, 0.51, 0.54);
+    out.grass.color.setRGB(0.5, 0.82, 0.38);
+  }
+  return out;
 }
 export type Mats = ReturnType<typeof makeMaterials>;

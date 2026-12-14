@@ -1,15 +1,24 @@
 {
   "name": "repopolis",
   "version": "0.1.0",
-  "description": "Turn any git repository's history into a living 3D island city.",
+  "description": "Your GitHub profile, or any git repository's history, as a living 3D island city.",
   "type": "module",
   "license": "MIT",
+  "author": "Hammad Ali",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hammad2914/repopolis.git"
+  },
+  "homepage": "https://github.com/hammad2914/repopolis#readme",
   "bin": {
     "repopolis": "cli/index.mjs"
   },
   "files": [
     "cli",
-    "dist"
+    "dist",
+    "!dist/cities",
+    "!dist/profiles",
+    "!dist/assets/*_puresky.hdr"
   ],
   "engines": {
     "node": ">=20"
@@ -19,7 +28,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "city": "node cli/index.mjs",
-    "gallery": "node scripts/build-gallery.mjs"
+    "gallery": "node scripts/build-gallery.mjs",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "git",
@@ -28,11 +38,9 @@
     "code-city",
     "repository"
   ],
-  "dependencies": {
-    "three": "^0.187.0"
-  },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }

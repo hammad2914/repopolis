@@ -1,0 +1,55 @@
+# Every Monday, rebuild the gallery cities from the latest history of each repo and commit any changes.
+# A push to main then redeploys the site (Vercel builds every push).
+name: Refresh the gallery
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
+  workflow_dispatch: # also runnable by hand from the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-gallery
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # keep last week's clones so only new commits are downloaded
+      - uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/repopolis-cache
+          key: clones-${{ github.run_id }}
+          restore-keys: clones-
+
+      # the data tool only needs Node and git, so there is nothing to install
+      - name: Build the cities
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/build-gallery.mjs || echo "GALLERY_FAILED=1" >> "$GITHUB_ENV"
+
+      - name: Commit changes
+        run: |
+          git add public/cities
+          if git diff --cached --quiet; then echo "Nothing changed this week."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: weekly gallery refresh"
+          git push
+
+      # the cities that did build are still committed; this makes a failed repo show up as a red run
+      - name: Report a repo that failed
+        if: env.GALLERY_FAILED == '1'
+        run: |
+          echo "::error::At least one gallery repo failed to build. See the 'Build the cities' step."
+          exit 1

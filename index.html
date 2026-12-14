@@ -3,13 +3,32 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Repopolis: a git repository as a living island city</title>
-  <meta name="description" content="Every file is a building, every folder a district. Height is how often a file changed; lit windows are files changed recently." />
+  <title>Repopolis: your GitHub profile as a living island city</title>
+  <meta name="description" content="Type a GitHub username and watch it become a city. Every repo is a building that grows with its commits; steady work earns a railway, a port, an airport." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Repopolis: your GitHub profile as a living island city" />
+  <meta property="og:description" content="Every repo is a building that grows with its commits. Visit your friends' cities and compare." />
+  <meta property="og:image" content="%SITE_URL%/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="loading"><div class="spin"></div><p id="loading-text">Building the island…</p></div>
+
+  <section id="welcome" class="welcome" aria-labelledby="welcome-title" hidden>
+    <p class="k mono">Repopolis</p>
+    <h2 id="welcome-title">Your GitHub, built as a city</h2>
+    <p class="lead">Every repo becomes a building, and it stands taller with every commit. Steady work earns the city a railway, a busy profile a port, a following an airport.</p>
+    <form id="go-first" class="go" autocomplete="off">
+      <label for="who-first">Your GitHub username or profile link</label>
+      <div><input id="who-first" class="mono" placeholder="github.com/your-name" spellcheck="false" autocapitalize="off" /><button type="submit">Build my city</button></div>
+      <p id="go-first-note" role="status"></p>
+    </form>
+    <button id="look" type="button">Or look around this city first</button>
+  </section>
 
   <header class="top sh">
     <div class="title">
@@ -17,14 +36,30 @@
       <ul id="gallery" role="listbox" hidden></ul>
       <h1 id="city-name"></h1>
       <p id="sub"></p>
+      <form id="go" class="go" autocomplete="off">
+        <label for="who">See any GitHub profile as a city</label>
+        <div><input id="who" class="mono" placeholder="username or profile link" spellcheck="false" autocapitalize="off" /><button type="submit">Build city</button></div>
+        <p id="go-note" role="status"></p>
+      </form>
     </div>
-    <div class="nums" id="nums"></div>
+    <div class="side">
+      <div class="nums" id="nums"></div>
+      <details id="report" class="report" hidden></details>
+    </div>
   </header>
+
+  <nav id="neighbours" class="near" aria-label="Neighbouring cities" hidden></nav>
+  <dialog id="compare" aria-label="Two cities compared"></dialog>
+  <dialog id="share" aria-label="Share this city"></dialog>
 
   <div id="tags" class="sh"></div>
   <div id="tip" role="tooltip" hidden></div>
   <div class="key sh" id="key"></div>
 
+  <div class="tools">
+    <button id="travel" type="button" aria-expanded="false" aria-controls="neighbours" hidden>Travel</button>
+    <button id="share-open" type="button">Share</button>
+  </div>
   <div class="modes sh" role="radiogroup" aria-label="Time of day">
     <button role="radio" data-m="day">Day</button>
     <button role="radio" data-m="evening">Evening</button>
@@ -32,9 +67,12 @@
   </div>
 
   <footer class="time">
-    <div class="track">
+    <button class="play" id="play" aria-label="Play the history">&#9654;</button>
+    <div class="track" id="track">
       <span class="now mono" id="now"></span>
       <canvas id="bars" aria-label="Commits per month"></canvas>
+      <div class="head" id="head" hidden></div>
+      <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Move through the history" />
       <div class="yrs mono" id="yrs"></div>
     </div>
   </footer>
