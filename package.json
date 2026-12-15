@@ -18,6 +18,8 @@
     "dist",
     "!dist/cities",
     "!dist/profiles",
+    "!dist/_headers",
+    "!dist/404.html",
     "!dist/assets/*_puresky.hdr"
   ],
   "engines": {

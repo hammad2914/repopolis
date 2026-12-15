@@ -37,10 +37,10 @@ The city itself grows from hamlet to village (100 contributions), town (500), ci
 
 ### Where the profile numbers come from
 
-`api/profile.js` is a small serverless function (Vercel picks it up by itself). It reads public information only. Give it a GitHub token so it can read a whole profile quickly (at most about 16 small requests out of the 5,000 an hour GitHub allows a token):
+A small serverless function looks the profile up: `functions/api/profile.js` on Cloudflare Pages, `api/profile.js` on Vercel (each host picks up its own). It reads public information only. Give it a GitHub token so it can read a whole profile quickly (at most about 16 small requests out of the 5,000 an hour GitHub allows a token):
 
 1. On GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Choose "Public repositories (read-only)" and tick no extra permissions.
-2. On Vercel: Project → Settings → Environment Variables → add `GITHUB_TOKEN` with that token, then redeploy.
+2. Give it to the host as `GITHUB_TOKEN`, then redeploy. On Cloudflare Pages: Settings → Variables and Secrets (type: Secret). On Vercel: Settings → Environment Variables.
 
 For work on your own computer, put `GITHUB_TOKEN=...` in a file called `.env.local` (never commit it). Without a token the lookup still works through GitHub's public pages, but GitHub allows only 60 requests an hour that way and every repo costs one, so it is only good for trying things out. Profiles saved in `public/profiles/` are served as plain files and need no lookup at all.
 
@@ -97,7 +97,12 @@ Every Monday, a GitHub Action ([`.github/workflows/refresh-gallery.yml`](.github
 
 ## Deploy your own copy
 
-The site is plain static files, so any static host works. On [Vercel](https://vercel.com), import the repo and deploy: [`vercel.json`](vercel.json) already sets the build and caching. Link previews (LinkedIn, X, Slack) use `public/og.jpg`; on Vercel its full address is filled in automatically, and on other hosts set `SITE_URL` (for example `SITE_URL=https://example.com npm run build`).
+The site is plain static files plus the small profile lookup described above.
+
+- **Cloudflare Pages:** Workers & Pages → Create application → continue to Pages → import the repo. Build command `npm run build`, output folder `dist`.
+- **Vercel:** import the repo and deploy; [`vercel.json`](vercel.json) sets the build and caching.
+
+Link previews (LinkedIn, X, Slack) use `public/og.jpg`. Both hosts fill in its full address automatically; with your own domain, or on another host, set `SITE_URL` (for example `SITE_URL=https://example.com npm run build`).
 
 ## Run it locally
 

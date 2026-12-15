@@ -1,5 +1,5 @@
 # Every Monday, rebuild the gallery cities from the latest history of each repo and commit any changes.
-# A push to main then redeploys the site (Vercel builds every push).
+# A push to main then redeploys the site (the host builds every push).
 name: Refresh the gallery
 
 on:

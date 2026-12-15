@@ -187,7 +187,7 @@ function writeUrl(push: boolean) {
 
 // ---------- profiles ----------
 const profiles = new Map<string, Profile>();
-/** a saved copy if the site has one, otherwise the profile service (api/profile.js) */
+/** a saved copy if the site has one, otherwise the profile service (lib/answer.js) */
 async function getProfile(login: string): Promise<Profile> {
   const key = login.toLowerCase(), had = profiles.get(key);
   if (had) return had;
