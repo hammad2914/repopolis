@@ -1,0 +1,7 @@
+# How long browsers keep files on Cloudflare Pages (vercel.json does the same on Vercel)
+/assets/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+/profiles/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=604800
+/cities/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=604800
