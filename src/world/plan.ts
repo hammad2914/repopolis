@@ -1,4 +1,4 @@
-// The plan of a profile city, before anything is drawn: how many blocks, what stands on each, and the shape of it all.
+// The plan of a city, before anything is drawn: how many blocks, what stands on each, and the shape of it all.
 //
 // The streets are worked out on a flat sheet first (x across, z from the hills down to the sea) and the sheet is then
 // bent: its corners are rounded, its middle pulled back into a bay, and it gets a few slow waves. Streets, pavements
@@ -11,7 +11,8 @@ import { hashString, makeRand } from "./context";
 
 /** a usual city block including its pavements, a street, an avenue (with its planted middle), a pavement */
 export const BLOCK = 44, STREET = 11, AVENUE = 19, WALK = 3.2;
-export const MAX_REPOS = 240, HOUSES_PER_BLOCK = 12, FLATS_PER_BLOCK = 6;
+/** the most buildings with a name: repos of a profile, files of a project (which can have thousands) */
+export const MAX_REPOS = 240, MAX_FILES = 160, HOUSES_PER_BLOCK = 12, FLATS_PER_BLOCK = 6;
 /** contributions behind one house, and behind one apartment building; the first 1,600 are always houses */
 export const PER_HOUSE = 16, PER_FLATS = 200, FIRST_HOUSES = 1600;
 /** the sea front faces this way (radians, 0 = +x, a quarter turn = +z); the opening camera looks from about 0.89 */
@@ -116,13 +117,13 @@ function soften(ring: Float64Array, steps: number) {
 }
 
 export function planTown(city: City, unlockAll = false): TownPlan {
-  const p = city.profile!, files = city.files;
-  const feats = Object.fromEntries(features(p, unlockAll).map((f) => [f.key, f.unlocked])) as Record<FeatureKey, boolean>;
+  const files = city.files;
+  const feats = Object.fromEntries(features(city, unlockAll).map((f) => [f.key, f.unlocked])) as Record<FeatureKey, boolean>;
   const rnd = makeRand(hashString(city.name) ^ 0x51ed27);
 
   // ---------- what has to be built ----------
   // repos, busiest first; the busiest one (three in a big profile) gets a block to itself
-  const order = files.map((_, i) => i).sort((a, b) => files[b].commits - files[a].commits || files[b].size - files[a].size).slice(0, MAX_REPOS);
+  const order = files.map((_, i) => i).sort((a, b) => files[b].commits - files[a].commits || files[b].size - files[a].size).slice(0, city.profile ? MAX_REPOS : MAX_FILES);
   const flagships = order.length >= 60 ? 3 : order.length >= 6 ? 1 : 0;
   const byLots: Record<number, number[]> = { 1: [], 2: [], 4: [], 6: [] };
   order.forEach((fi, k) => { const side = sideOf(files[fi].size); byLots[k < flagships ? 1 : side <= 14 ? 6 : side <= 18 ? 4 : 2].push(fi); });
@@ -135,7 +136,7 @@ export function planTown(city: City, unlockAll = false): TownPlan {
   repoBlocks = repoBlocks.slice(0, 96);
 
   // the first 1,600 contributions are houses; after that seven tenths are apartment buildings
-  const total = p.contributions.total, more = Math.max(0, total - FIRST_HOUSES);
+  const total = city.commits, more = Math.max(0, total - FIRST_HOUSES);
   const flats = Math.min(150, Math.floor((more * 0.7) / PER_FLATS));
   const houses = Math.min(240, Math.round((Math.min(total, FIRST_HOUSES) + more * 0.3) / PER_HOUSE));
   const homes: Use[] = [];
@@ -275,7 +276,7 @@ export function planTown(city: City, unlockAll = false): TownPlan {
 
   const land = soften(all, 7);
   return {
-    bend, hw, hd, cells, streets, houses, flats, feats, turbines: turbineCount(p, unlockAll), shown: order.length,
+    bend, hw, hd, cells, streets, houses, flats, feats, turbines: turbineCount(city, unlockAll), shown: order.length,
     cityEdge: readRing(edge), landEdge: readRing(land), reach: Math.max(...land),
     rail: feats.railway ? evenLoop(round(7.5, 30), 6) : null, airport, stadium, port,
   };

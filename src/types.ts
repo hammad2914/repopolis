@@ -24,8 +24,6 @@ export interface City {
   months: [string, number][];
   authors: { name: string; commits: number; bot?: boolean }[];
   files: CityFile[];
-  /** height in metres of the busiest building, when the default (45 m at least) should be overridden */
-  tallest?: number;
   /** set when this city is a whole GitHub profile: every "file" is then one repo */
   profile?: Profile;
 }

@@ -32,8 +32,7 @@
 
   <header class="top sh">
     <div class="title">
-      <button id="picker" class="k mono" aria-haspopup="listbox" aria-expanded="false"><span id="repo-url"></span> <span aria-hidden="true">▾</span></button>
-      <ul id="gallery" role="listbox" hidden></ul>
+      <a id="repo-url" class="k mono" target="_blank" rel="noopener"></a>
       <h1 id="city-name"></h1>
       <p id="sub"></p>
       <form id="go" class="go" autocomplete="off">
@@ -41,6 +40,13 @@
         <div><input id="who" class="mono" placeholder="username or profile link" spellcheck="false" autocapitalize="off" /><button type="submit">Build city</button></div>
         <p id="go-note" role="status"></p>
       </form>
+      <div id="famous" class="famous" hidden>
+        <button id="picker" type="button" aria-haspopup="listbox" aria-expanded="false">Or see a famous project as a city <span aria-hidden="true">▾</span></button>
+        <div id="gallery" hidden>
+          <p>One open-source project per city. Here a building is a file, not a repo.</p>
+          <ul role="listbox" aria-label="Famous projects"></ul>
+        </div>
+      </div>
     </div>
     <div class="side">
       <div class="nums" id="nums"></div>

@@ -181,7 +181,7 @@ function writeUrl(push: boolean) {
   if (city.profile) { url.searchParams.set("user", city.profile.login); url.searchParams.delete("repo"); }
   else { url.searchParams.set("repo", city.name); url.searchParams.delete("user"); }
   if (modeChosen) url.searchParams.set("mode", mode); else url.searchParams.delete("mode");
-  if (unlockAll && city.profile) url.searchParams.set("unlock", "all"); else url.searchParams.delete("unlock");
+  if (unlockAll) url.searchParams.set("unlock", "all"); else url.searchParams.delete("unlock");
   history[push ? "pushState" : "replaceState"](null, "", url);
 }
 
@@ -547,7 +547,7 @@ async function start() {
   // nobody asked for a particular city: greet with "enter your GitHub" over a saved one
   welcoming = !user && !wanted && !!saved[0];
   document.body.classList.toggle("local", first === "local");
-  setupGallery(gallery, first, (slug) => { backTo = null; closeWelcome(); load(slug, mode, false, true).catch(fail); });
+  setupGallery(gallery, () => currentSlug, (slug) => { backTo = null; closeWelcome(); load(slug, mode, false, true).catch(fail); });
   await load(first, mode, false);
   if (welcoming) openWelcome();
   (window as any).__ready = true;

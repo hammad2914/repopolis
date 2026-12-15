@@ -2,8 +2,7 @@
 // and for profile cities the city report, the neighbouring cities and the comparison table.
 import * as THREE from "three";
 import type { City, CityFile, GalleryEntry, Mode, Profile } from "./types";
-import type { Building, World } from "./world/context";
-import { ageLevel } from "./world/city";
+import { ageLevel, type Building, type World } from "./world/context";
 import { cityRank, features, languageColour } from "./profile";
 import { repoHeight } from "./world/town";
 
@@ -23,21 +22,28 @@ function cityTitle(name: string) {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-export function setupGallery(list: GalleryEntry[], current: string, onPick: (slug: string) => void) {
-  const btn = $("picker") as HTMLButtonElement, ul = $("gallery");
-  if (list.length < 2) { btn.disabled = true; btn.querySelector("[aria-hidden]")?.remove(); return; }
-  ul.innerHTML = list.map((g) => `<li><button role="option" data-slug="${esc(g.slug)}" aria-selected="${g.slug === current}"><span class="n">${esc(g.name)}</span><span class="c mono">${fmt(g.files)} files · ${fmt(g.commits)} commits</span></button></li>`).join("");
-  const close = () => { ul.hidden = true; btn.setAttribute("aria-expanded", "false"); };
-  btn.addEventListener("click", () => { ul.hidden = !ul.hidden; btn.setAttribute("aria-expanded", String(!ul.hidden)); if (!ul.hidden) (ul.querySelector('[aria-selected="true"]') as HTMLElement | null)?.focus(); });
+/** the menu of famous projects; current() = the slug of the city on screen */
+export function setupGallery(list: GalleryEntry[], current: () => string, onPick: (slug: string) => void) {
+  const btn = $("picker") as HTMLButtonElement, box = $("gallery"), ul = box.querySelector("ul")!;
+  if (list.length < 2) return; // local mode has no gallery
+  $("famous").hidden = false;
+  ul.innerHTML = list.map((g) => `<li><button role="option" data-slug="${esc(g.slug)}" aria-selected="false"><span class="n">${esc(g.name)}</span><span class="c mono">${fmt(g.files)} files<span class="more"> · ${fmt(g.commits)} commits</span></span></button></li>`).join("");
+  const close = () => { box.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", () => {
+    if (!box.hidden) { close(); return; }
+    for (const o of ul.querySelectorAll("button")) o.setAttribute("aria-selected", String(o.dataset.slug === current()));
+    box.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    (ul.querySelector('[aria-selected="true"]') as HTMLElement | null)?.focus();
+  });
   ul.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest("button");
     if (!b) return;
-    for (const o of ul.querySelectorAll("button")) o.setAttribute("aria-selected", String(o === b));
     close();
     onPick(b.dataset.slug!);
   });
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && !ul.hidden) { close(); btn.focus(); } });
-  addEventListener("pointerdown", (e) => { if (!ul.hidden && !(e.target as HTMLElement).closest(".title")) close(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.hidden) { close(); btn.focus(); } });
+  addEventListener("pointerdown", (e) => { if (!box.hidden && !(e.target as HTMLElement).closest("#famous")) close(); });
 }
 
 /** the name the city goes by */
@@ -45,15 +51,22 @@ export const nameOf = (city: City) => (city.profile ? `${who(city.profile)}’s 
 
 /** where a building leads: the repo, or the file, on GitHub (null when it stands for neither, or the repo is not there) */
 export function addressOf(city: City, b: Building): string | null {
-  const url = city.profile ? city.profile.repos.find((r) => r.name === b.file.path)?.url : city.url && !b.group ? `${city.url}/blob/HEAD/${b.file.path.split("/").map(encodeURIComponent).join("/")}` : null;
+  const url = city.profile ? city.profile.repos.find((r) => r.name === b.file.path)?.url : city.url ? `${city.url}/blob/HEAD/${b.file.path.split("/").map(encodeURIComponent).join("/")}` : null;
   return url?.startsWith("https://github.com/") ? url : null;
+}
+
+/** the small line over the title: where this city comes from, as a link when it is on the web */
+function showAddress(text: string, href: string | null) {
+  const a = $("repo-url") as HTMLAnchorElement;
+  a.textContent = text;
+  if (href && /^https?:\/\//.test(href)) a.href = href; else a.removeAttribute("href");
 }
 
 export function showCity(city: City, w: World, mode: Mode, unlockAll = false, backTo: string | null = null) {
   const p = city.profile;
   document.body.classList.toggle("profile", !!p);
   if (p) {
-    $("repo-url").textContent = `github.com/${p.login}`;
+    showAddress(`github.com/${p.login}`, `https://github.com/${encodeURIComponent(p.login)}`);
     $("city-name").textContent = nameOf(city);
     document.title = `${who(p)}’s city · Repopolis`;
     $("sub").textContent = `A ${cityRank(p).name.toLowerCase()} of ${fmt(p.contributions.total)} contributions · on GitHub since ${mon(p.joined)} · every building is a repo`;
@@ -62,18 +75,18 @@ export function showCity(city: City, w: World, mode: Mode, unlockAll = false, ba
       : `<div><i style="background:#ffd394"></i><b>Lit windows</b> pushed to in the last 2 years</div><div><b>Height</b> = commits · <b>footprint</b> = size of the code</div>`)
       + `<div>The band on a roof is the repo's main language · a house = 16 contributions, an apartment building = 200</div>`
       + `<div class="when-history">Replaying: a repo rises from the month it was created; houses appear as the contributions were made.</div>`;
-    showReport(p, unlockAll);
+    showReport(city, unlockAll);
     showNeighbours(p, backTo);
   } else {
-    $("repo-url").textContent = city.url ? city.url.replace(/^https?:\/\//, "") : city.name;
+    showAddress(city.url ? city.url.replace(/^https?:\/\//, "") : city.name, city.url);
     $("city-name").textContent = nameOf(city);
     document.title = `${cityTitle(city.name)} as a city · Repopolis`;
-    $("sub").textContent = `${mon(city.first)} – ${mon(city.last)} · every building is a file`;
-    $("key").innerHTML = mode === "day"
-      ? `<div><b>Daytime</b> shows the shape of the code</div><div>At evening and night, windows light up for files changed recently</div><div>Height = how often a file changed · hover a building</div>`
-      : `<div><i style="background:#ffd394"></i><b>Lit windows</b> changed in the last 2 years</div><div><i style="background:#2a3340"></i><b>Dark</b> untouched for years</div><div>Height = how often a file changed · hover a building</div>`;
-    $("key").insertAdjacentHTML("beforeend", `<div class="when-history">Replaying history: a building appears when its file is created. Files deleted since aren't shown.</div>`);
-    $("report").hidden = true;
+    $("sub").textContent = `${mon(city.first)} – ${mon(city.last)} · ${w.buildings.length < city.files.length ? `a ${cityRank(city).name.toLowerCase()} built from its ${w.buildings.length} busiest files` : "every building is a file"}`;
+    $("key").innerHTML = (mode === "day" ? "" : `<div><i style="background:#ffd394"></i><b>Lit windows</b> changed in the last 2 years</div>`)
+      + `<div><b>Height</b> = how often a file changed · <b>footprint</b> = its size</div>`
+      + `<div>The band on a roof is the file's language · a house = 16 commits, an apartment building = 200</div>`
+      + `<div class="when-history">Replaying: a file rises from the day it was created; houses appear as the commits were made. Files deleted since aren't shown.</div>`;
+    showReport(city, unlockAll);
     $("neighbours").hidden = $("travel").hidden = true;
   }
   showNumbers(city, w, city.commits, city.files.length, null);
@@ -89,17 +102,17 @@ export function showNumbers(city: City, w: World, commits: number, files: number
     : `<div><b>${fmt(commits)}</b>commits</div><div><b>${fmt(files)}</b>files</div><div><b>${fmt(r)}</b>changed in 2 yrs</div>`;
 }
 
-/** what the profile has earned, and how far it is from the rest */
-function showReport(p: Profile, unlockAll: boolean) {
-  const box = $("report") as HTMLDetailsElement, rank = cityRank(p), list = features(p);
+/** what the city has earned, and how far it is from the rest */
+function showReport(city: City, unlockAll: boolean) {
+  const box = $("report") as HTMLDetailsElement, rank = cityRank(city), list = features(city);
   const rows = list.map((f) => f.unlocked
-    ? `<li class="on"><span>${f.name}</span><em>${f.level || "built"} · ${fmt(f.have)} ${f.unit}</em></li>`
+    ? `<li class="on"><span>${f.name}</span><em>${f.level || "built"} · ${f.show || fmt(f.have)} ${f.unit}</em></li>`
     : `<li><span>${f.name}</span><em>${fmt(f.have)} of ${fmt(f.need)} ${f.unit}</em><i style="width:${Math.min(100, (f.have / f.need) * 100).toFixed(1)}%"></i></li>`).join("");
   const locked = list.some((f) => !f.unlocked);
   // open on a wide screen, folded to one line on a narrow one (the visitor's own choice is kept after that)
   if (!box.dataset.set) { box.open = innerWidth >= 1000; box.dataset.set = "1"; }
   box.innerHTML = `<summary><h2>City report</h2><b>${rank.name}</b></summary>
-    <p class="rank">${rank.next ? `Becomes a ${rank.next.name.toLowerCase()} at ${fmt(rank.next.at)} contributions` : "The largest size there is"}</p>
+    <p class="rank">${rank.next ? `Becomes a ${rank.next.name.toLowerCase()} at ${fmt(rank.next.at)} ${city.profile ? "contributions" : "commits"}` : "The largest size there is"}</p>
     <ul>${rows}</ul>
     ${locked ? `<button id="unlock" aria-pressed="${unlockAll}">${unlockAll ? "Back to what is earned" : "Preview with everything built"}</button>` : ""}`;
   box.hidden = false;
@@ -180,11 +193,11 @@ let tags: { b: Building; el: HTMLElement }[] = [];
 function makeTags(city: City, w: World) {
   const box = $("tags");
   box.innerHTML = "";
-  const top = [...w.buildings].filter((b) => !b.group).sort((a, b) => b.file.commits - a.file.commits).slice(0, 2);
+  const top = [...w.buildings].sort((a, b) => b.file.commits - a.file.commits).slice(0, 2);
   tags = top.map((b) => {
     const f = b.file, el = document.createElement("div");
     el.className = "tag";
-    el.innerHTML = `<div class="line"></div><div class="box"><div class="n mono">${esc(f.path)}</div><div class="d"><em>${fmt(f.commits)}</em> commits · since ${mon(f.born)}</div></div>`;
+    el.innerHTML = `<div class="line"></div><div class="box"><div class="n mono">${esc(f.path.slice(f.path.lastIndexOf("/") + 1))}</div><div class="d"><em>${fmt(f.commits)}</em> commits · since ${mon(f.born)}</div></div>`;
     box.append(el);
     return { b, el };
   });
@@ -201,8 +214,9 @@ export function placeTags(camera: THREE.Camera, hidden = false) {
     el.style.display = v.z > 1 ? "none" : "";
     const x = ((v.x + 1) / 2) * innerWidth, y = ((1 - v.y) / 2) * innerHeight, w = (el.lastElementChild as HTMLElement).offsetWidth + 10;
     let rise = 70;
-    for (const p of placed) if (x < p.x + p.w && p.x < x + w && Math.abs(y - rise - p.y) < 48) rise = Math.max(rise, y - p.y + 52);
+    for (const p of placed) if (x - w < p.x + p.w && p.x - p.w < x + w && Math.abs(y - rise - p.y) < 48) rise = Math.max(rise, y - p.y + 52);
     placed.push({ x, y: y - rise, w });
+    (el.lastElementChild as HTMLElement).style.left = x + w + 12 > innerWidth ? `${-w}px` : ""; // no room on the right: the words go on the left
     el.style.left = `${x}px`;
     el.style.top = `${y - rise}px`;
     (el.firstElementChild as HTMLElement).style.height = `${rise}px`;
@@ -225,11 +239,9 @@ export function describeBuilding(city: City, w: World, b: Building) {
   const author = f.top >= 0 && city.authors[f.top] ? city.authors[f.top].name : null;
   const lines = [
     `<div class="p mono">${esc(f.path)}</div>`,
-    b.group
-      ? `<div><em>${fmt(b.group.length)}</em> small files grouped · busiest has <em>${fmt(f.commits)}</em> commits</div>`
-      : `<div><em>${fmt(f.commits)}</em> commits · ${kb(f.size)}</div>`,
+    `<div><em>${fmt(f.commits)}</em> commits · ${kb(f.size)}</div>`,
     `<div class="m">${mon(f.born)} – ${mon(f.last)} · ${AGE[ageLevel(w, f.last)]}</div>`,
   ];
-  if (author && !b.group) lines.push(`<div class="m">Most changes by ${esc(author)}</div>`);
+  if (author) lines.push(`<div class="m">Most changes by ${esc(author)}</div>`);
   return lines.join("");
 }

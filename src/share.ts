@@ -18,10 +18,9 @@ export function linkTo(city: City) {
 /** the words on the picture: whose city, and what it is made of */
 export function captionOf(city: City, title: string) {
   const p = city.profile;
-  if (!p) return { title, line: `${fmt(city.commits)} commits · ${fmt(city.files.length)} files`, more: "" };
-  const built = features(p).filter((f) => f.unlocked).map((f) => `${/^[aeio]/i.test(f.name) ? "an" : "a"} ${f.name.toLowerCase()}`), n = p.repos.length;
+  const built = features(city).filter((f) => f.unlocked).map((f) => `${/^[aeio]/i.test(f.name) ? "an" : "a"} ${f.name.toLowerCase()}`), n = city.files.length;
   const list = built.length > 1 ? `${built.slice(0, -1).join(", ")} and ${built[built.length - 1]}` : built[0];
-  return { title, line: `A ${cityRank(p).name.toLowerCase()} of ${fmt(p.contributions.total)} contributions and ${fmt(n)} repo${n === 1 ? "" : "s"}`, more: list ? `With ${list}` : "" };
+  return { title, line: `A ${cityRank(city).name.toLowerCase()} of ${fmt(city.commits)} ${p ? "contributions" : "commits"} and ${fmt(n)} ${p ? "repo" : "file"}${n === 1 ? "" : "s"}`, more: list ? `With ${list}` : "" };
 }
 
 /** writes the caption over the lower left of a rendered view */

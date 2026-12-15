@@ -27,19 +27,15 @@ export interface Preset {
 }
 
 export const PRESETS: Record<Mode, Preset> = {
-  day: { hdr: "kloofendal_48d_partly_cloudy_puresky", bg: 1.0, env: 1.0, sunAz: -38, key: 2.6, keyCol: "#fff3e2", exp: 0.85, lit: 0, lamps: 0, cars: 0.25, bloom: 0, water: "#164e6e", cap: 40, fog: 0.00045 },
+  // by day the sun stands behind the viewer, who looks in from the sea, and lights the sea front
+  day: { hdr: "kloofendal_48d_partly_cloudy_puresky", bg: 1.0, env: 1.0, sunAz: 132, key: 2.6, keyCol: "#fff3e2", exp: 0.95, lit: 0, lamps: 0, cars: 0.25, bloom: 0, water: "#0d6690", cap: 40, fog: 0.0004, haze: ["#b4c3d6", "#9fc0dc"], vivid: true },
   evening: { hdr: "belfast_sunset_puresky", bg: 0.4, env: 0.45, sunAz: -34, key: 2.6, keyCol: "#ffa060", exp: 0.8, lit: 1, lamps: 1, cars: 1, bloom: 0.6, water: "#1a3550", cap: 3, fog: 0.00018 },
   night: { hdr: "qwantani_night_puresky", bg: 0.07, env: 0.12, sunAz: -26, moon: true, key: 0.25, keyCol: "#b6c8ff", exp: 1.0, lit: 1, lamps: 1, cars: 1, bloom: 0.8, water: "#0b1a30", cap: 14, fog: 0.0005 },
 };
 
-/** a profile city by day is seen from out at sea, so the sun stands behind the viewer and lights the sea front */
-export const TOWN_DAY: Preset = { ...PRESETS.day, sunAz: 132, exp: 0.95, water: "#0d6690", fog: 0.0004, haze: ["#b4c3d6", "#9fc0dc"], vivid: true };
-
 /** A building the viewer can point at: its file(s) and the meshes that make it up. */
 export interface Building {
   file: CityFile;
-  /** when several small files are grouped into one building */
-  group?: CityFile[];
   top: THREE.Vector3;
   /** one box per tier, used to find the building under the pointer */
   boxes: THREE.Box3[];
@@ -59,11 +55,8 @@ export interface World {
   rnd: () => number;
   /** "now" for the data: lit windows mean changed within 2 years of this date */
   now: number;
-  /** scale of the whole island relative to the Express-sized original (1) */
+  /** scale of the whole island: 1 = built land reaches 200 m from the middle */
   k: number;
-  SIZE: number;
-  ISL: number;
-  ROAD: number;
   LOOK: THREE.Vector3;
   camPos: THREE.Vector3;
   sunDir: THREE.Vector3;
@@ -80,14 +73,12 @@ export interface World {
   life: Life | null;
   /** the sky's colour at the horizon and high up (set when the sky is loaded) */
   sky: { horizon: THREE.Color; zenith: THREE.Color };
-  /** rectangles [x0, z0, x1, z1] kept free of trees, rocks, jetties and boats: a port or a bridge goes there */
-  clear: [number, number, number, number][];
-  /** the same for land that lies at an angle */
+  /** land kept free of trees, rocks, jetties and boats: a landmark stands there */
   sites: { inside: (x: number, z: number, pad: number) => boolean }[];
 }
 
-/** is this spot inside one of the rectangles kept free? */
-export const isClear = (w: World, x: number, z: number, pad = 0) => !w.clear.some((r) => x > r[0] - pad && x < r[2] + pad && z > r[1] - pad && z < r[3] + pad) && !w.sites.some((s) => s.inside(x, z, pad));
+/** is this spot outside the land kept for landmarks? */
+export const isClear = (w: World, x: number, z: number, pad = 0) => !w.sites.some((s) => s.inside(x, z, pad));
 
 export type Quality = "high" | "mid" | "low";
 
@@ -157,3 +148,9 @@ export function add(w: World, key: string, pos: THREE.Vector3, quat: THREE.Quate
 }
 
 export const ryQ = (w: World) => new THREE.Quaternion().setFromAxisAngle(YUP, w.rnd() * Math.PI * 2);
+
+/** how recently something changed, 4 = within a year … 0 = untouched for 8+ years */
+export const ageLevel = (w: World, last: string) => {
+  const y = (w.now - Date.parse(last)) / 3.156e10;
+  return y < 1 ? 4 : y < 2 ? 3 : y < 4 ? 2 : y < 8 ? 1 : 0;
+};

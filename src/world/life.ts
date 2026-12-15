@@ -20,15 +20,8 @@ interface Series {
   lastDay: string;
 }
 
-/**
- * How tall a building is for a number of commits. File cities use a square root, stretched so small repos
- * still get a skyline; profile cities set their own rule (see town.ts) so that two profiles can be compared.
- */
+/** How tall a building is for a number of commits: profiles and projects each set their own rule (see town.ts). */
 let heightFn = (commits: number) => 2.5 + Math.sqrt(commits) * 2.0;
-export function fitHeights(maxCommits: number, tallest = 45) {
-  const scale = Math.max(1, (tallest - 2.5) / (2 * Math.sqrt(Math.max(1, maxCommits))));
-  heightFn = (commits) => 2.5 + Math.sqrt(commits) * 2.0 * scale;
-}
 export function useHeights(fn: (commits: number) => number) { heightFn = fn; }
 export const heightOf = (commits: number) => heightFn(commits);
 
@@ -45,7 +38,7 @@ export class Life {
     this.tex = new THREE.DataTexture(this.data, n, 1, THREE.RGBAFormat, THREE.FloatType);
     this.tex.minFilter = this.tex.magFilter = THREE.NearestFilter;
     this.uniforms = { uLife: { value: this.tex }, uLifeN: { value: n } };
-    for (const b of w.buildings) this.series.push(seriesOf(b.file, b.group));
+    for (const b of w.buildings) this.series.push(seriesOf(b.file));
     this.setTime(null);
   }
 
@@ -84,13 +77,10 @@ export class Life {
   }
 }
 
-function seriesOf(f: CityFile, group?: CityFile[]): Series {
-  const files = group || [f];
+function seriesOf(f: CityFile): Series {
   const byQ = new Map<number, number>();
-  for (const g of files) {
-    const q = g.q;
-    if (q && q.length) for (let i = 0; i < q.length; i += 2) byQ.set(q[i], (byQ.get(q[i]) || 0) + q[i + 1]);
-  }
+  const q = f.q;
+  if (q && q.length) for (let i = 0; i < q.length; i += 2) byQ.set(q[i], (byQ.get(q[i]) || 0) + q[i + 1]);
   const keys = [...byQ.keys()].sort((a, b) => a - b);
   const cum = new Float32Array(Math.max(1, keys.length));
   let run = 0;

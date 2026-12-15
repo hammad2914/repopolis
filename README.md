@@ -46,23 +46,26 @@ For work on your own computer, put `GITHUB_TOKEN=...` in a file called `.env.loc
 
 ## A single repository as a city
 
-![Express as a city at evening: two lit towers (package.json and History.md) above a grid of smaller buildings, on an island with a forested hill, beaches, a marina and ships](docs/express-evening.jpg)
+![Express as a city at evening: lit towers for its busiest files along a beach, lower buildings and houses behind them, an airport, a stadium and a raised railway round the edge](docs/express-evening.jpg)
 
-Repopolis can also build one repository from its git history. Every file is a building. Every folder is a district. The city sits on an island with beaches, a hill, a marina and ships, at day, evening or night.
+Repopolis can also build one repository from its git history. The 160 busiest files each get a building, with the busiest of all along the sea front; everyone's everyday commits become houses and apartment buildings behind them.
 
 | What you see | What it means |
 |---|---|
-| Building height | how many commits changed the file |
+| Building height | how many commits changed the file, compared with the project's busiest file |
 | Building footprint | how big the file is |
 | Lit windows (evening and night) | the file changed in the last two years; dark buildings haven't been touched in years |
-| Districts and avenues | top-level folders |
+| Band on the roof | the file's language |
+| Houses and apartment buildings | one house for every 16 commits, one apartment building for every 200 (shared out as in a profile city) |
 | Timeline at the bottom | commits per month, across the repo's life |
 
 Hover any building to see the file (click to open it on GitHub), its commit count, when it was born and last changed, and who changed it most.
 
 Press **play** (or the space bar) to watch the repo's history: buildings appear when their file is created and grow with every commit, and windows light up where work was happening at the time. Drag along the timeline to jump to any month. Files that were deleted along the way aren't in the replay, because the city only knows the files that exist today.
 
-![React at night, replayed to March 2020: about half of today's buildings stand, and the lit ones are where work was happening that year](docs/react-replay.jpg)
+![React at night, replayed to March 2020: part of today's city stands, and the lit buildings are where work was happening that year](docs/react-replay.jpg)
+
+A project earns the same landmarks from its own history: a cargo port at 250 files, a railway for commits in 9 of the last 12 months, a wind turbine for every 150 commits a year, an airport at 100 contributors, a stadium at 5,000 commits and a university after 5 years.
 
 Ships sail around the island and cars drive the avenues. If your system asks for reduced motion, the city stays still (you can also add `?still` to the address).
 
@@ -88,7 +91,7 @@ You need Node 20 or newer and `git`. To keep the download small (about 7 MB), th
 
 ## The gallery
 
-The website opens on a gallery of well-known open-source repos: Express, Vite, Svelte, Vue, React, Tailwind CSS, Axios, Fastify, Lodash and Prettier. Pick one from the menu under the repo name.
+The website also has a gallery of well-known open-source repos: Express, Vite, Svelte, Vue, React, Tailwind CSS, Axios, Fastify, Lodash and Prettier. Pick one from "Or see a famous project as a city".
 
 Every Monday, a GitHub Action ([`.github/workflows/refresh-gallery.yml`](.github/workflows/refresh-gallery.yml)) rebuilds their data from the latest history and commits whatever changed, which redeploys the site. It can also be run by hand from the Actions tab. To change the list, edit `GALLERY` in [`scripts/build-gallery.mjs`](scripts/build-gallery.mjs).
 
@@ -111,14 +114,13 @@ npm run dev                            # http://localhost:4990
 - `cli/`: reads git history into `city.json` (one small file per repo). People who commit under several emails or spellings are merged into one.
 - `src/world/`: builds the island with [three.js](https://threejs.org): the coast, beaches, hill, waterfronts, jetties, marina, ships, cars, trees and the city itself. The coast is seeded from the repo's name, so each repo gets its own island and the same repo always gets the same one.
 - `src/world/life.ts`: the history replay. Each building's height and lit windows come from a small texture that the GPU reads, so a month of history updates in one step.
-- `src/world/traffic.ts`: cars and buses, each keeping to its lane.
+- `src/world/traffic.ts`: cars and buses, each driving round its own closed loop.
 - `src/ui.ts` and `src/playback.ts`: the title, numbers, timeline, play button, labels and hover card.
-
-Very large repos are capped at about 1,600 buildings: the busiest files keep their own building, and the smallest files in each folder are grouped into one.
+- `src/world/plan.ts`: the town planner. It decides how many blocks a city needs, what stands on each, and how the streets bend with the coast.
 
 ## Credits
 
-Sky photos and textures are from [Poly Haven](https://polyhaven.com) (CC0): Kloofendal 48d Partly Cloudy (Pure Sky), Belfast Sunset (Pure Sky), Qwantani Night (Pure Sky), Asphalt 02, Brick Wall 001, Concrete Tile Facade, Painted Plaster Wall, Coast Sand 01 and Grass Ground. Everything else (buildings, ships, cars, trees, water) is generated in code.
+Sky photos and textures are from [Poly Haven](https://polyhaven.com) (CC0): Kloofendal 48d Partly Cloudy (Pure Sky), Belfast Sunset (Pure Sky), Qwantani Night (Pure Sky), Asphalt 02, Concrete Tile Facade, Coast Sand 01 and Grass Ground. Everything else (buildings, ships, cars, trees, water) is generated in code.
 
 ## License
 

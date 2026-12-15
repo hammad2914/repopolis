@@ -1,11 +1,10 @@
-// The town: a whole GitHub profile, drawn from its plan (plan.ts).
-// Every repo on its own plot with space around it; houses and apartment buildings for everyday contributions; parks;
+// The town: a whole GitHub profile, or the history of one project, drawn from its plan (plan.ts).
+// Every repo (or busy file) on its own plot with space around it; houses and apartment buildings for everyday contributions; parks;
 // and landmarks the profile has to earn. Everything in the streets is drawn on a flat sheet and bent into place as it
 // is drawn (Batch.place), so this file can think in straight lines while the city curves with its coast.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { City } from "../types";
-import { languageColour, quarterOf } from "../profile";
+import { languageColour, languageOf, quarterOf } from "../profile";
 import { add as addWorld, hashString, ORDER, Q, S1, YUP, type Building, type World } from "./context";
 import { Batch, facadeMaterial, partMaterial, STYLES, type StyleName } from "./facade";
 import { heightOf, Life, lifeDepthMaterial } from "./life";
@@ -23,6 +22,11 @@ const ROAD_Y = 0.12, KERB = 0.3;
  * 1 commit = 3 floors, 100 = a 60 m tower, 10,000 = 145 m.
  */
 export const repoHeight = (commits: number) => 5 + 13 * Math.log2(1 + commits / 6);
+/** Files of one project are measured against its busiest one, so that a project of any size has towers and low streets. */
+export const fileHeights = (busiest: number) => {
+  const top = Math.min(118, 10 + 13.5 * Math.log2(1 + busiest / 4));
+  return (commits: number) => 6 + (top - 6) * Math.pow(Math.min(1, commits / Math.max(1, busiest)), 0.62);
+};
 const WALLS = ["#d9cfc0", "#cfc4b2", "#e4dccf", "#c8b8a0", "#d6c7b8", "#bfb5a6", "#e9e2d6", "#b9a892"];
 const BRICK = ["#9a5a44", "#8a4f3c", "#a8674e", "#7d4a3a"];
 const CONCRETE = ["#d5d2cb", "#c6c3bc", "#dedbd3", "#b9b6af"];
@@ -40,8 +44,8 @@ interface Plot { x0: number; z0: number; w: number; d: number }
 interface Lot { x0: number; z0: number; x1: number; z1: number; fx: number; fz: number; single?: boolean }
 
 export function buildTown(w: World, mats: Mats, plan: TownPlan) {
-  const { rnd, scene, city } = w, p = city.profile!, files = city.files, low = w.tier.detail === 0;
-  const repoOf = new Map(p.repos.map((r) => [r.name, r]));
+  const { rnd, scene, city } = w, files = city.files, low = w.tier.detail === 0;
+  const repoOf = new Map((city.profile?.repos || []).map((r) => [r.name, r]));
   const G = { pave: new Batch(), grass: new Batch(), asphalt: new Batch(), marks: new Batch(true), water: new Batch() };
   const F: Record<StyleName, Batch> = { punched: new Batch(true, true), ribbon: new Batch(true, true), glass: new Batch(true, true), blank: new Batch(true, true), house: new Batch(true, true) };
   const roofs = new Batch(true, true), bands = new Batch(true, true), solid = new Batch(true), lights = new Batch(true), shade = new Batch();
@@ -160,7 +164,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     b.frame = frameAt(cx, cz);
     // the band along the roof wears the repo's main language
     const bandH = h >= 38 ? 1.7 : 1.1;
-    bands.walls(cx, y0 + h - bandH + 0.3, cz, tw + 0.3, bandH, td + 0.3, 4, 4, C(languageColour(repo?.language)), bi);
+    bands.walls(cx, y0 + h - bandH + 0.3, cz, tw + 0.3, bandH, td + 0.3, 4, 4, C(languageColour(languageOf(city, f.path))), bi);
     // branches other than the main one: small buildings at the back of the plot
     for (let a = 0; a < annexes; a++) {
       const aw = 4.2, ah = 6.2 + ((hs >>> (a * 3)) % 3) * 1.6, off = (a - (annexes - 1) / 2) * (aw + 1.2), back = bd / 2 + 2.6;
@@ -280,7 +284,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
   // ---------- homes, appearing in the replay as the contributions were made ----------
   // the first 1,600 contributions are houses; after that, apartment buildings and more houses
   const cumulative: [number, number][] = [];
-  { let run = 0; const q0 = quarterOf(city.first); for (const [month, count] of p.contributions.months) { run += count; cumulative.push([quarterOf(`${month}-01`) - q0, run]); } }
+  { let run = 0; const q0 = quarterOf(city.first); for (const [month, count] of city.months) { run += count; cumulative.push([quarterOf(`${month}-01`) - q0, run]); } }
   const lastQ = cumulative.length ? cumulative[cumulative.length - 1][0] : 0;
   const bornAt = (want: number) => {
     for (const [q, run] of cumulative) if (run >= want) return q;
@@ -298,7 +302,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       const hw = lw * (0.74 + rnd() * 0.12), hd = Math.min(DEEP / 2 - WALK - 4.4, 8.2 + rnd() * 2), floors = rnd() < 0.42 ? 2 : 1, hh = floors * 3 + 0.3;
       const u = WALK + lw * (col + 0.5), v = row ? DEEP - WALK - 2.2 - hd / 2 : WALK + 2.2 + hd / 2;
       const cx = x0 + (turned ? v : u), cz = z0 + (turned ? u : v), wx = turned ? hd : hw, wz = turned ? hw : hd;
-      const slot = w.buildings.length + extras.length, born = bornOf(houseCount, plan.houses, 0, p.contributions.total), wall = C(pick(HOUSE)), tiles = C(pick(TILES));
+      const slot = w.buildings.length + extras.length, born = bornOf(houseCount, plan.houses, 0, city.commits), wall = C(pick(HOUSE)), tiles = C(pick(TILES));
       houseCount++;
       extras.push({ born, lit: litFor(born) });
       F.house.walls(cx, KERB, cz, wx, hh, wz, STYLES.house.cw, STYLES.house.fh, wall, slot);
@@ -331,7 +335,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       const mid = along ? (lot.x0 + lot.x1) / 2 : (lot.z0 + lot.z1) / 2, off = 1.6 + bd / 2;
       const edge = along ? (lot.fz < 0 ? lot.z0 + off : lot.z1 - off) : (lot.fx < 0 ? lot.x0 + off : lot.x1 - off);
       const cx = along ? mid : edge, cz = along ? edge : mid, wx = along ? bw : bd, wz = along ? bd : bw;
-      const slot = w.buildings.length + extras.length, born = bornOf(flatCount++, plan.flats, FIRST_HOUSES, Math.max(FIRST_HOUSES, p.contributions.total));
+      const slot = w.buildings.length + extras.length, born = bornOf(flatCount++, plan.flats, FIRST_HOUSES, Math.max(FIRST_HOUSES, city.commits));
       extras.push({ born, lit: litFor(born) });
       const wall = C(rnd() < 0.24 ? pick(BRICK) : pick(WALLS)), roof = C(pick(FLAT_ROOF));
       part(rnd() < 0.8 ? "punched" : "ribbon", null, slot, cx, KERB, cz, wx, h, wz, wall, roof);
@@ -462,7 +466,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     }
 
     // two trains, always half the line apart, resting at the stations together
-    const CARS = 4, LONG = 12.4, body = C("#eceae4"), stripe = C(languageColour(p.repos[0]?.language)), shell = new Batch(true), glow = new Batch(true);
+    const CARS = 4, LONG = 12.4, body = C("#eceae4"), stripe = C(languageColour(w.buildings[0] && languageOf(city, w.buildings[0].file.path))), shell = new Batch(true), glow = new Batch(true);
     const lit = w.P.lit ? C("#ffe2b0").clone().multiplyScalar(2.2) : C("#1a2028");
     shell.box(0, 0.45, 0, 2.7, 3, LONG, body, true);
     shell.walls(0, 0.8, 0, 2.76, 0.5, LONG + 0.06, 4, 4, stripe);
