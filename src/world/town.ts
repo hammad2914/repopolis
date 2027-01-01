@@ -8,8 +8,14 @@ import { languageColour, languageOf, quarterOf } from "../profile";
 import { add as addWorld, hashString, ORDER, Q, S1, YUP, type Building, type World } from "./context";
 import { Batch, facadeMaterial, partMaterial, STYLES, type StyleName } from "./facade";
 import { heightOf, Life, lifeDepthMaterial } from "./life";
+import { box, midrise, MID_KINDS, rounded, tower, TOWER_KINDS, type Outline, type Tier } from "./forms";
 import { GREENS } from "./island";
-import type { Mats } from "./materials";
+import { weather } from "./surface";
+import { makeTrain } from "./train";
+import { uneven, type Mats } from "./materials";
+import { bigKit, planeShadow } from "./big";
+import { GATES, landmarkKit, TOWER_Z, type Landmark } from "./landmarks";
+import { Crowd, material as paintOf } from "./craft";
 import { containerShip } from "./ships";
 import { AVENUE, evenLoop, FIRST_HOUSES, rigid, roundRect, sideOf, STREET, WALK, type Cell, type Place, type TownPlan } from "./plan";
 import type { Circuit } from "./traffic";
@@ -36,8 +42,10 @@ const GLASS = ["#6f8ea6", "#5d8194", "#7a9ab3", "#5f858c", "#8799ad", "#93826c",
 const SHED = ["#c9ccd0", "#b8bcc2", "#d8d3c8", "#aeb6bd"];
 const HOUSE = ["#efe6d6", "#e6d9c3", "#f3efe6", "#d9c7a8", "#e9dfd0", "#d4c0a4", "#c9b79c"];
 const TILES = ["#a5523a", "#8f4a36", "#b0603f", "#6b5a50", "#59606a", "#7a4636"];
+const ROOF_GARDEN = ["#5d7a3a", "#6a8542", "#52703a"];
+const PIERS = ["#d9cfbf", "#cbbfa9", "#b98f6a", "#e2ddd2", "#a9826a", "#c9c3b6"];
 const FLAT_ROOF = ["#7d7b78", "#8d8a86", "#6f6d6a", "#9a958c"];
-const BOXES = ["#b23a2e", "#1f5d8c", "#2e7d5b", "#d98a1f", "#d9d6cf", "#7a3b2e", "#3b4a5a", "#c2b23a"];
+const BOXES = ["#8a4438", "#3d5a72", "#4c6b5c", "#a5764a", "#b9b6ae", "#6b4238", "#474f59", "#8f8a5c", "#7d8288"];
 const UP = [0, 1, 0];
 
 interface Plot { x0: number; z0: number; w: number; d: number }
@@ -47,8 +55,8 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
   const { rnd, scene, city } = w, files = city.files, low = w.tier.detail === 0;
   const repoOf = new Map((city.profile?.repos || []).map((r) => [r.name, r]));
   const G = { pave: new Batch(), grass: new Batch(), asphalt: new Batch(), marks: new Batch(true), water: new Batch() };
-  const F: Record<StyleName, Batch> = { punched: new Batch(true, true), ribbon: new Batch(true, true), glass: new Batch(true, true), blank: new Batch(true, true), house: new Batch(true, true) };
-  const roofs = new Batch(true, true), bands = new Batch(true, true), solid = new Batch(true), lights = new Batch(true), shade = new Batch();
+  const F: Record<StyleName, Batch> = { punched: new Batch(true, true), ribbon: new Batch(true, true), glass: new Batch(true, true), blank: new Batch(true, true), house: new Batch(true, true), fins: new Batch(true, true), flats: new Batch(true, true) };
+  const roofs = new Batch(true, true), bands = new Batch(true, true), solid = new Batch(true), lights = new Batch(true), shade = new Batch(), contact = new Batch(false, true);
   const circuits: Circuit[] = [];
   /** draw something in another place: the bent city, or land of its own */
   const within = (place: Place | null, draw: () => void) => { const was = Batch.place; Batch.place = place; draw(); Batch.place = was; };
@@ -67,21 +75,21 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
   // ---------- flat shadows ----------
   // Weak graphics cards skip the shadow pass, so every box lays a dark shape on the ground, away from the sun.
   const flat = w.tier.shadowMap === 0 && w.mode !== "night";
-  const sLen = Math.hypot(w.sunDir.x, w.sunDir.z) / w.sunDir.y, sK = Math.min(1, 1.5 / Math.max(sLen, 0.01));
-  const sdx = (-w.sunDir.x / w.sunDir.y) * sK, sdz = (-w.sunDir.z / w.sunDir.y) * sK;
-  const shadowOf = (cx: number, cz: number, bw: number, bd: number, top: number) => {
+  const sLen = Math.hypot(w.keyDir.x, w.keyDir.z) / w.keyDir.y, sK = Math.min(1, 1.5 / Math.max(sLen, 0.01));
+  const sdx = (-w.keyDir.x / w.keyDir.y) * sK, sdz = (-w.keyDir.z / w.keyDir.y) * sK;
+  const castShape = (shape: Outline, top: number) => {
     if (!flat) return;
-    const dx = sdx * top, dz = sdz * top, y = KERB + 0.06;
-    let q = [[cx - bw / 2, cz - bd / 2], [cx + bw / 2, cz - bd / 2], [cx + bw / 2, cz + bd / 2], [cx - bw / 2, cz + bd / 2]];
-    const place = Batch.place;
-    if (place) q = q.map(([x, z]) => place.at(x, z));
+    const dx = sdx * top, dz = sdz * top, y = KERB + 0.06, place = Batch.place, q = place ? shape.map(([x, z]) => place.at(x, z)) : shape;
     Batch.place = null; // the sun is in the same direction for everything, however the ground is turned
-    for (let e = 0; e < 4; e++) {
-      const a = q[e], b = q[(e + 1) % 4];
-      shade.quad([a[0], y, a[1]], [b[0], y, b[1]], [b[0] + dx, y, b[1] + dz], [a[0] + dx, y, a[1] + dz], UP, 0, 0, 0, 0);
-    }
-    shade.quad([q[0][0] + dx, y, q[0][1] + dz], [q[1][0] + dx, y, q[1][1] + dz], [q[2][0] + dx, y, q[2][1] + dz], [q[3][0] + dx, y, q[3][1] + dz], UP, 0, 0, 0, 0);
+    q.forEach((a, e) => { const b = q[(e + 1) % q.length]; shade.quad([a[0], y, a[1]], [b[0], y, b[1]], [b[0] + dx, y, b[1] + dz], [a[0] + dx, y, a[1] + dz], UP, 0, 0, 0, 0); });
+    shade.fan(q.map(([x, z]) => [x + dx, y, z + dz]), UP);
     Batch.place = place;
+  };
+  const shadowOf = (cx: number, cz: number, bw: number, bd: number, top: number) => castShape(box(bw, bd, cx, cz), top);
+  /** where a wall meets the ground little light gets in: a soft dark rim round the foot of every building */
+  const footOf = (cx: number, cz: number, bw: number, bd: number, h: number, bi: number) => {
+    const reach = Math.min(5, 1.4 + h * 0.1), y = KERB + 0.1, a = box(bw - 0.2, bd - 0.2, cx, cz), b = box(bw + reach * 2, bd + reach * 2, cx, cz);
+    for (let e = 0; e < 4; e++) { const f = (e + 1) % 4; contact.quad([b[e][0], y, b[e][1]], [b[f][0], y, b[f][1]], [a[f][0], y, a[f][1]], [a[e][0], y, a[e][1]], UP, 0, 0, 1, 1, undefined, bi); }
   };
 
   /** one box of a building: walls with windows, a roof, a shadow; b = the repo it belongs to (for hovering) */
@@ -91,6 +99,27 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     roofs.roof(cx, y0 + bh, cz, bw, bd, roof, bi);
     if (b) b.boxes.push(new THREE.Box3(new THREE.Vector3(cx - bw / 2, y0, cz - bd / 2), new THREE.Vector3(cx + bw / 2, y0 + bh, cz + bd / 2)));
     shadowOf(cx, cz, bw, bd, y0 + bh);
+    if (y0 < 1) footOf(cx, cz, bw, bd, bh, bi);
+  };
+  /** one tier of a building with a shape of its own (forms.ts): walls, roof, roof edge, shadow */
+  const tierOf = (t: Tier, b: Building, bi: number, cx: number, y: number, cz: number, wall: THREE.Color, roof: THREE.Color, band: THREE.Color | null) => {
+    const S = STYLES[t.style], foot = t.y0 === 0;
+    const line = (scale = 1, turn = 0): Outline => { const c = Math.cos(turn) * scale, s = Math.sin(turn) * scale; return t.outline.map(([x, z]) => [cx + x * c - z * s, cz + x * s + z * c]); };
+    const from = line(t.scale0, t.turn0), to = line(t.scale, t.turn);
+    const xs = to.map((p) => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs), zs = to.map((p) => p[1]), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    const top = (i: number) => y + t.y1 - (t.slope || 0) * ((to[i][0] - x0) / (x1 - x0));
+    F[t.style].prism(from, to, y + t.y0, top, S.cw, S.fh, wall, bi, foot ? 0 : 1);
+    b.boxes.push(new THREE.Box3(new THREE.Vector3(x0, y + t.y0, z0), new THREE.Vector3(x1, y + t.y1, z1)));
+    castShape(to, y + t.y1);
+    if (foot) footOf(cx + (t.outline[0][0] + t.outline[t.outline.length >> 1][0]) / 2, cz + (t.outline[0][1] + t.outline[t.outline.length >> 1][1]) / 2, x1 - x0, z1 - z0, t.y1, bi);
+    if (t.plain && !band) { if (t.style === "blank") roofs.fan(to.map(([x, z], i) => [x, top(i), z]), UP, roof, bi); return; }
+    roofs.fan(to.map(([x, z], i) => [x, top(i), z]), UP, roof, bi);
+    // the roof has an edge standing up round it; on the highest tier it wears the repo's main language
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, out = to.map(([x, z]): [number, number] => [x + Math.sign(x - mx) * 0.12, z + Math.sign(z - mz) * 0.12]);
+    if (band) bands.strip(out, (i) => top(i) + 0.12, (i) => top(i) + 0.55, band, bi);
+    else roofs.strip(out, (i) => top(i) - 0.3, (i) => top(i) + 0.6, wall, bi);
+    if (!low || band) roofs.strip(out, top, (i) => top(i) + (band ? 0.55 : 0.6), wall, bi, true);
+    if (t.garden) roofs.fan(to.map(([x, z], i) => [mx + (x - mx) * 0.93, top(i) + 0.15, mz + (z - mz) * 0.93]), UP, C(pick(ROOF_GARDEN)), bi);
   };
   const lamp = (x: number, z: number, ox: number, oz: number, y = KERB) => {
     add("pole", new THREE.Vector3(x, y + 1.4, z));
@@ -127,8 +156,10 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
   };
 
   // ---------- a repo: one building on its plot ----------
+  const kindSeed = hashString(city.name) % 56;
+  let towers = 0, mids = 0;
   const repoBuilding = (fi: number, lot: Lot) => {
-    const f = files[fi], repo = repoOf.get(f.path), h = heightOf(f.commits), side = sideOf(f.size) * (lot.single ? 1.2 : 1);
+    const f = files[fi], repo = repoOf.get(f.path), h = heightOf(f.commits), side = sideOf(f) * (lot.single ? 1.2 : 1);
     const bi = w.buildings.length, hs = hashString(f.path), r1 = (hs % 1000) / 1000, r2 = ((hs >>> 10) % 1000) / 1000;
     const b: Building = { file: f, top: new THREE.Vector3(), boxes: [] };
     const along = lot.fz !== 0, LW = along ? lot.x1 - lot.x0 : lot.z1 - lot.z0, LD = along ? lot.z1 - lot.z0 : lot.x1 - lot.x0;
@@ -142,29 +173,30 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     const edge = along ? (lot.fz < 0 ? lot.z0 + front + bd / 2 : lot.z1 - front - bd / 2) : (lot.fx < 0 ? lot.x0 + front + bd / 2 : lot.x1 - front - bd / 2);
     const cx = along ? mid : edge, cz = along ? edge : mid, wx = along ? bw : bd, wz = along ? bd : bw;
     const roof = C(pick(FLAT_ROOF)), y0 = KERB;
-    let tw = wx, td = wz; // the top-most box, for the roof band and clutter
-    if (h >= 38) {
-      // tower: a wide base with shops, a glass shaft, and on the tallest a narrower crown
-      const base = Math.min(8, h * 0.16), crown = h > 50 ? h * 0.86 : h, glass = C(pick(TOWER)), shaft: StyleName = r2 < 0.3 ? "ribbon" : "glass";
-      part("ribbon", b, bi, cx, y0, cz, wx, base, wz, C(pick(CONCRETE)), roof);
-      tw = wx * 0.8; td = wz * 0.8;
-      part(shaft, b, bi, cx, y0 + base, cz, tw, crown - base, td, shaft === "ribbon" ? C(pick(CONCRETE)) : glass, roof);
-      if (crown < h) { tw *= 0.62; td *= 0.62; part("glass", b, bi, cx, y0 + crown, cz, tw, h - crown, td, glass, roof); }
-    } else if (h >= 15) {
-      const style: StyleName = r1 < 0.4 ? "ribbon" : r1 < 0.82 ? "punched" : "glass";
-      const wall = C(style === "glass" ? pick(GLASS) : style === "ribbon" ? pick(CONCRETE) : r2 < 0.25 ? pick(BRICK) : pick(WALLS));
-      const stepped = r2 > 0.5 && h > 20, main = stepped ? h * 0.76 : h;
-      part(style, b, bi, cx, y0, cz, wx, main, wz, wall, roof);
-      if (stepped) { tw = wx * 0.72; td = wz * 0.72; part(style, b, bi, cx, y0 + main, cz, tw, h - main, td, wall, roof); }
+    const band = C(languageColour(languageOf(city, f.path))).clone().lerp(C("#8d8780"), 0.55); // paint, not neon
+    let tw = wx, td = wz, tx = cx, tz = cz, sharp = false; // the highest roof, for the things that stand on it
+    const raise = (tiers: Tier[], wall: THREE.Color, second: THREE.Color) => {
+      const most = Math.max(...tiers.map((t) => t.y1));
+      for (const t of tiers) {
+        const crown = t.y1 === most;
+        tierOf(t, b, bi, cx, y0, cz, t.second ? second : wall, roof, crown ? band : null);
+        if (!crown) continue;
+        const { min, max } = b.boxes[b.boxes.length - 1];
+        tw = max.x - min.x; td = max.z - min.z; tx = (min.x + max.x) / 2; tz = (min.z + max.z) / 2; sharp = !!t.slope;
+      }
+    };
+    // neighbours are never the same kind of building: the kinds take turns, starting somewhere else in every city
+    if (h >= 38) raise(tower((towers++ * 3 + kindSeed) % TOWER_KINDS, wx, wz, h, r2, low), C(pick(TOWER)), C(pick(PIERS)));
+    else if (h >= 15) {
+      const kind = (mids++ * 3 + kindSeed) % MID_KINDS, wall = kind === 4 ? pick(GLASS) : kind === 0 ? pick(CONCRETE) : kind === 5 ? pick(BRICK) : pick(WALLS);
+      raise(midrise(kind, wx, wz, h, lot.fx, lot.fz, low), C(wall), C(pick(PIERS)));
     } else if (side >= 14.4) {
-      part("blank", b, bi, cx, y0, cz, wx, h, wz, C(pick(SHED)), roof); // lots of code, few commits: a big store
-    } else {
-      part("punched", b, bi, cx, y0, cz, wx, h, wz, C(r2 < 0.3 ? pick(BRICK) : pick(WALLS)), roof);
-    }
+      // lots of code, few commits: a big store with skylights
+      raise([{ outline: box(wx, wz), y0: 0, y1: h, style: "blank" }], C(pick(SHED)), roof);
+      for (const k of [-0.26, 0, 0.26]) roofs.box(cx + (along ? k * wx : 0), y0 + h, cz + (along ? 0 : k * wz), along ? 1.8 : wx * 0.7, 0.55, along ? wz * 0.7 : 1.8, C("#aebfca"), false, bi);
+      sharp = true;
+    } else raise([{ outline: r1 < 0.3 ? rounded(wx, wz, 2.6, 2) : box(wx, wz), y0: 0, y1: h, style: r1 < 0.62 ? "punched" : "flats" }], C(r2 < 0.3 ? pick(BRICK) : pick(WALLS)), roof);
     b.frame = frameAt(cx, cz);
-    // the band along the roof wears the repo's main language
-    const bandH = h >= 38 ? 1.7 : 1.1;
-    bands.walls(cx, y0 + h - bandH + 0.3, cz, tw + 0.3, bandH, td + 0.3, 4, 4, C(languageColour(languageOf(city, f.path))), bi);
     // branches other than the main one: small buildings at the back of the plot
     for (let a = 0; a < annexes; a++) {
       const aw = 4.2, ah = 6.2 + ((hs >>> (a * 3)) % 3) * 1.6, off = (a - (annexes - 1) / 2) * (aw + 1.2), back = bd / 2 + 2.6;
@@ -172,12 +204,18 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       part("punched", b, bi, ax, y0, az, aw, ah, aw, C(pick(WALLS)), roof);
     }
     // roof clutter
-    for (let i = 0, m = Math.min(5, Math.max(1, Math.floor((tw * td) / 45))); i < m; i++) {
-      const q = new THREE.Vector3(cx + (rnd() - 0.5) * tw * 0.6, y0 + h, cz + (rnd() - 0.5) * td * 0.6);
+    if (!sharp && Math.min(tw, td) > 7) { // the stair and lift house, and a duct
+      const sx = tx + (r1 - 0.5) * tw * 0.34, sz = tz + (r2 - 0.5) * td * 0.34, sw = 2.6 + r1 * 1.8, sd = 2.6 + r2 * 2;
+      roofs.box(sx, y0 + h, sz, sw, 2.5, sd, C(pick(FLAT_ROOF)), false, bi);
+      roofs.box(sx, y0 + h + 2.5, sz, sw + 0.4, 0.16, sd + 0.4, C("#6f6d6a"), false, bi);
+      roofs.box(tx - (r2 - 0.5) * tw * 0.4, y0 + h, tz, 0.6, 0.55, td * 0.62, C("#85898c"), false, bi);
+    }
+    if (!sharp) for (let i = 0, m = Math.min(9, Math.max(2, Math.floor((tw * td) / 26))); i < m; i++) {
+      const q = new THREE.Vector3(tx + (rnd() - 0.5) * tw * 0.66, y0 + h, tz + (rnd() - 0.5) * td * 0.66);
       if (rnd() < 0.4) add("tank", q.setY(y0 + h + 0.45), Q, S1, undefined, bi);
       else add("ac", q.setY(y0 + h + 0.3), Q, new THREE.Vector3(1 + rnd() * 1.2, 0.6, 0.9 + rnd() * 0.9), undefined, bi);
     }
-    if (h > 50) { add("mast", new THREE.Vector3(cx, y0 + h + 2, cz), Q, S1, undefined, bi); add("beacon", new THREE.Vector3(cx, y0 + h + 4.1, cz), Q, S1, undefined, bi); }
+    if (h > 50 && !sharp) { const tall = 1 + (h - 50) / 26; add("mast", new THREE.Vector3(tx, y0 + h + 2 * tall, tz), Q, new THREE.Vector3(1.3, tall, 1.3), undefined, bi); add("beacon", new THREE.Vector3(tx, y0 + h + 4.1 * tall, tz), Q, S1, undefined, bi); }
     // the back of the plot is a garden; a flagship stands in a small square with lawns
     const used = front + bd + (annexes ? 5.4 : 0);
     if (!lot.single && LD - used > 2.6) {
@@ -213,6 +251,21 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     return out;
   };
   /** a plot nobody built on: a pocket park, or a car park */
+  // ---------- the cranes, the airport and the stadium: whole models (landmarks.ts), finer once you are close ----------
+  let landmarkPaint: THREE.Material | null = null;
+  const stand = (kind: Landmark, reach: number, spots: { place: Place; x: number; y: number; z: number; colour?: string }[]) => {
+    if (!spots.length) return;
+    const kit = landmarkKit(), mat = (landmarkPaint ||= paintOf(w, kit)), at = new THREE.Vector3(), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), feet: THREE.Vector3[] = [];
+    const make = (g: THREE.BufferGeometry, name: string) => {
+      const im = new THREE.InstancedMesh(g, mat, spots.length); im.name = `${name} ${kind}`; im.userData.dynamic = true; im.castShadow = im.receiveShadow = true;
+      spots.forEach(({ place, x, y, z, colour }, i) => { const [wx, wz] = place.at(x, z); im.setMatrixAt(i, m4.compose(at.set(wx, y, wz), q.setFromAxisAngle(YUP, -place.turn(x, z)), S1)); im.setColorAt(i, C(colour || "#ffffff")); if (name === "far") feet.push(at.clone()); });
+      im.computeBoundingSphere(); scene.add(im); return im;
+    };
+    const far = make(kit.far[kind], "far");
+    if (kit.near[kind] === kit.far[kind]) return;
+    const near = make(kit.near[kind], "near"), r2 = (reach * [0.5, 0.8, 1.3][w.tier.detail]) ** 2, choose = () => { near.visible = feet.some((f) => f.distanceToSquared(w.eye) < r2); far.visible = !near.visible; };
+    choose(); w.movers.push(choose);
+  };
   const spareLot = (l: Lot, k: number) => {
     if (k % 2 === 0) {
       G.grass.ground(l.x0 + 0.8, l.z0 + 0.8, l.x1 - 0.8, l.z1 - 0.8, KERB + 0.08);
@@ -318,6 +371,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
         for (const s of [-1, 1]) F.house.fan(s > 0 ? [[cx - wx / 2, y, cz + wz / 2], [cx + wx / 2, y, cz + wz / 2], [cx, y + rise, cz + wz / 2]] : [[cx + wx / 2, y, cz - wz / 2], [cx - wx / 2, y, cz - wz / 2], [cx, y + rise, cz - wz / 2]], [0, 0, s], wall, slot);
       }
       shadowOf(cx, cz, wx, wz, KERB + hh + rise * 0.6);
+      footOf(cx, cz, wx, wz, hh, slot);
       // a path from the pavement to the door, and a tree in some back gardens
       const px = x0 + (turned ? (row ? DEEP - WALK - 1.1 : WALK + 1.1) : u), pz = z0 + (turned ? u : row ? DEEP - WALK - 1.1 : WALK + 1.1);
       G.pave.ground(px - (turned ? 1.1 : 0.6), pz - (turned ? 0.6 : 1.1), px + (turned ? 1.1 : 0.6), pz + (turned ? 0.6 : 1.1), KERB + 0.08);
@@ -338,7 +392,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       const slot = w.buildings.length + extras.length, born = bornOf(flatCount++, plan.flats, FIRST_HOUSES, Math.max(FIRST_HOUSES, city.commits));
       extras.push({ born, lit: litFor(born) });
       const wall = C(rnd() < 0.24 ? pick(BRICK) : pick(WALLS)), roof = C(pick(FLAT_ROOF));
-      part(rnd() < 0.8 ? "punched" : "ribbon", null, slot, cx, KERB, cz, wx, h, wz, wall, roof);
+      part(rnd() < 0.55 ? "flats" : rnd() < 0.7 ? "punched" : "ribbon", null, slot, cx, KERB, cz, wx, h, wz, wall, roof);
       // the stair and lift house on the roof
       part("blank", null, slot, cx + (rnd() - 0.5) * wx * 0.3, KERB + h, cz + (rnd() - 0.5) * wz * 0.3, 3.4, 2.6, 3.4, wall, roof);
       if (rnd() < 0.7) add("tank", new THREE.Vector3(cx + wx * 0.3, KERB + h + 0.45, cz - wz * 0.28), Q, S1, undefined, slot);
@@ -429,18 +483,18 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
 
   // ---------- the railway: a raised line round the outside of the city, with four stations ----------
   if (plan.rail) {
-    const { pts, step: gap, length } = plan.rail, N = pts.length, DECK = 7.4, concrete = C("#c4bfb5"), dark = C("#3a3d42"), stone = C("#d8cdb8");
+    const { pts, step: gap, length } = plan.rail, N = pts.length, DECK = 7.4, concrete = C("#9c978d"), dark = C("#3a3d42"), stone = C("#b9b1a2"), sleeper = C("#8a857b"), steel = C("#6e7176"), gravel = new Batch();
     const pos = (s: number): [number, number] => { const f = (((s / length) % 1) + 1) % 1 * N, i = Math.floor(f), a = pts[i % N], b = pts[(i + 1) % N], k = f - i; return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; };
     /** a point beside the line: side > 0 is the inland side (the line runs clockwise seen from above) */
     const beside = (s: number, side: number, y: number) => { const a = pos(s - 1), b = pos(s + 1), m = pos(s), l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [m[0] - ((b[1] - a[1]) / l) * side, y, m[1] + ((b[0] - a[0]) / l) * side]; };
     const turnAt = (s: number) => { const a = pos(s - 1), b = pos(s + 1); return Math.atan2(b[1] - a[1], b[0] - a[0]); };
     /** a strip along the line from s0 to s1, between two distances beside it: its top, and its edges if it has a thickness */
-    const strip = (s0: number, s1: number, in0: number, in1: number, y: number, thick: number, colour: THREE.Color) => {
+    const strip = (s0: number, s1: number, in0: number, in1: number, y: number, thick: number, colour: THREE.Color, into = solid) => {
       const n = Math.max(1, Math.round((s1 - s0) / gap));
       for (let i = 0; i < n; i++) {
         const a = s0 + ((s1 - s0) * i) / n, b = s0 + ((s1 - s0) * (i + 1)) / n;
         const p0 = beside(a, in0, y), p1 = beside(b, in0, y), q0 = beside(a, in1, y), q1 = beside(b, in1, y), t = turnAt((a + b) / 2), nx = -Math.sin(t), nz = Math.cos(t);
-        solid.quad(q0, q1, p1, p0, UP, 0, 0, 1, 1, colour);
+        into.quad(q0, q1, p1, p0, UP, 0, 0, 1, 1, colour);
         if (!thick) continue;
         const dn = (v: number[]) => [v[0], v[1] - thick, v[2]];
         solid.quad(dn(q0), dn(q1), q1, q0, [nx, 0, nz], 0, 0, 1, 1, colour);
@@ -449,47 +503,72 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       }
     };
     strip(0, length, -2.1, 2.1, DECK, 1.3, concrete);
-    for (const x of [-0.95, 0.75]) strip(0, length, x, x + 0.2, DECK + 0.12, 0, dark);
+    // a bed of gravel between low walls, concrete sleepers, steel rails standing on them
+    strip(0, length, -1.72, 1.72, DECK + 0.14, 0, concrete, gravel);
+    for (const x of [-2.1, 1.92]) strip(0, length, x, x + 0.18, DECK + 0.62, 0.62, concrete);
+    for (const x of [-0.785, 0.715]) strip(0, length, x, x + 0.07, DECK + 0.4, 0.17, steel);
+    const STOPS = 4, start = length * 0.585;
+    const inStation = (s: number, pad: number) => { for (let k = 0; k < STOPS; k++) { const d = Math.abs(((((s - start - (k * length) / STOPS) % length) + length * 1.5) % length) - length / 2); if (d < pad) return true; } return false; };
+    for (let s = 0, every = low ? 1.3 : 0.75; s < length; s += every) {
+      const [x, z] = pos(s);
+      within(rigid(x, z, turnAt(s)), () => {
+        const h = 0.13, y0 = DECK + 0.12, y1 = y0 + 0.1;
+        solid.quad([-h, y1, 1.25], [h, y1, 1.25], [h, y1, -1.25], [-h, y1, -1.25], UP, 0, 0, 1, 1, sleeper);
+        solid.quad([-h, y0, -1.25], [-h, y0, 1.25], [-h, y1, 1.25], [-h, y1, -1.25], [-1, 0, 0], 0, 0, 1, 1, sleeper);
+      });
+    }
     for (let s = 0; s < length - 10; s += 24) {
       const [x, z] = pos(s), t = turnAt(s);
-      within(rigid(x, z, t), () => { solid.box(0, 0, 0, 1.6, DECK - 1.3, 2.2, concrete); shadowOf(0, 0, 24, 4.2, DECK); });
+      within(rigid(x, z, t), () => {
+        solid.box(0, 0, 0, 1.6, DECK - 1.3, 2.2, concrete); shadowOf(0, 0, 24, 4.2, DECK);
+        // a mast on the sea side holds the overhead wire
+        if (!inStation(s, 32)) { solid.box(0, DECK - 0.6, -2.3, 0.15, 7.1, 0.15, steel); solid.box(0, DECK + 5.95, -1.1, 0.09, 0.09, 2.4, dark, true); solid.box(0, DECK + 5.4, -0.55, 0.05, 0.05, 1.3, dark, true); }
+      });
     }
+    for (const [y, r] of [[5.36, 0.018], [5.92, 0.012]]) strip(0, length, -r, r, DECK + y, r * 2, dark);
+    if (!gravel.empty) { const m = new THREE.MeshStandardMaterial({ color: "#8a8178", roughness: 1 }); m.customProgramCacheKey = () => "gravel"; m.onBeforeCompile = (sh) => weather(sh, true); const g = gravel.mesh(m, "gravel"); g.receiveShadow = true; g.userData.dynamic = true; scene.add(g); }
     // stations: platforms on both sides under a long roof, a hall on the ground at the inland side
-    const STOPS = 4, start = length * 0.585;
     for (let k = 0; k < STOPS; k++) {
       const s = start + (k * length) / STOPS;
       for (const side of [-1, 1]) strip(s - 27, s + 27, side < 0 ? -5.2 : 2.2, side < 0 ? -2.2 : 5.2, DECK + 1.1, 1.8, stone);
+      for (const side of [-1, 1]) strip(s - 27, s + 27, side < 0 ? -2.55 : 2.4, side < 0 ? -2.4 : 2.55, DECK + 1.12, 0, C("#d9b13a"));
       strip(s - 24, s + 24, -5.9, 5.9, DECK + 6.6, 0.45, C("#dfe3e6"));
-      for (let t = -21; t <= 21; t += 10.5) for (const side of [-4.7, 4.7]) { const q = beside(s + t, side, 0); within(rigid(q[0], q[2], turnAt(s)), () => solid.box(0, 0, 0, 0.5, DECK + 6.2, 0.5, dark)); }
+      // under the roof: slim posts, a steel beam across each pair, rows of lamps between them and a few benches
+      const lampOn = C(w.P.lamps ? "#fff0d8" : "#e9ecee").clone().multiplyScalar(w.P.lamps ? 1.7 : 0.9);
+      for (let t = -21; t <= 21; t += 10.5) {
+        const q = pos(s + t);
+        within(rigid(q[0], q[1], turnAt(s + t)), () => {
+          for (const side of [-4.7, 4.7]) solid.box(0, 0, side, 0.3, DECK + 6.2, 0.3, dark); // x runs along the line here
+          solid.box(0, DECK + 5.86, 0, 0.2, 0.3, 11.4, dark, true);
+        });
+        if (t < 21) { const m = pos(s + t + 5.25); within(rigid(m[0], m[1], turnAt(s + t + 5.25)), () => {
+          for (const side of [-3.5, 3.5]) { lights.box(0, DECK + 6.03, side, 7.5, 0.08, 0.16, lampOn, true); solid.box(0, DECK + 1.5, side * 1.28, 2.2, 0.09, 0.5, C("#7a5a3c")); solid.box(0, DECK + 1.1, side * 1.3, 1.7, 0.45, 0.12, dark); }
+        }); }
+      }
       const [x, z] = pos(s);
       within(rigid(x, z, turnAt(s)), () => { part("ribbon", null, -1, 0, 0.1, 0, 26, DECK - 0.3, 9.4, stone, concrete); shadowOf(0, 0, 48, 11.8, DECK + 6.6); });
     }
 
     // two trains, always half the line apart, resting at the stations together
-    const CARS = 4, LONG = 12.4, body = C("#eceae4"), stripe = C(languageColour(w.buildings[0] && languageOf(city, w.buildings[0].file.path))), shell = new Batch(true), glow = new Batch(true);
-    const lit = w.P.lit ? C("#ffe2b0").clone().multiplyScalar(2.2) : C("#1a2028");
-    shell.box(0, 0.45, 0, 2.7, 3, LONG, body, true);
-    shell.walls(0, 0.8, 0, 2.76, 0.5, LONG + 0.06, 4, 4, stripe);
-    for (const sx of [-1, 1]) {
-      const x = sx * 1.4, a = [x, 1.9, sx * 5.4], b = [x, 1.9, -sx * 5.4];
-      glow.quad(a, b, [x, 2.85, b[2]], [x, 2.85, a[2]], [sx, 0, 0], 0, 0, 1, 1, lit);
-    }
-    const trains = [shell.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.3 })), glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true }))].map((m, i) => {
-      const im = new THREE.InstancedMesh(m.geometry, m.material, CARS * 2);
-      im.name = i ? "train-windows" : "train"; im.frustumCulled = false; im.userData.dynamic = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(im);
-      return im;
-    });
+    const CARS = 4, LONG = 12.4, stripe = C(languageColour(w.buildings[0] && languageOf(city, w.buildings[0].file.path)));
+    const trains = new Crowd(w, bigKit(), { head: 2, tail: 2, car: 2, power: 2 }, 2, [36, 62, 120][w.tier.detail]), KIND = ["head", "power", "car", "tail"] as const;
     const leg = length / STOPS, ride = leg / 21 + 3, wait = 6, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3();
-    const run = (t: number) => {
+    const progress = (t: number) => {
       const u = (t + 3) / (ride + wait), k = Math.floor(u), f = Math.min(1, Math.max(0, ((u - k) * (ride + wait) - wait) / ride));
-      const s0 = start + (k + f * f * (3 - 2 * f)) * leg;
+      return { s: start + (k + f * f * (3 - 2 * f)) * leg, waiting: f <= 0 || f >= 1, way: f * f * (3 - 2 * f), stop: (((f > 0 ? k + 1 : k) % STOPS) + STOPS) % STOPS };
+    };
+    const front = ((CARS - 1) / 2) * (LONG + 0.5);
+    w.train = makeTrain(w, plan, { pos, length, deck: DECK, progress, leaves: (k) => k * (ride + wait) + wait - 3 - 1.8, round: STOPS * (ride + wait), nose: front + LONG / 2, seat: front });
+    const run = (clock: number) => {
+      const t = clock + w.train!.shift, s0 = progress(t).s;
+      trains.begin(w.eye);
       for (let i = 0; i < CARS * 2; i++) {
+        if (!i && w.train!.cab.visible) continue; // whoever rides sits in this one, inside the cab
         const s = s0 + (i < CARS ? 0 : length / 2) - ((i % CARS) - (CARS - 1) / 2) * (LONG + 0.5), a = pos(s - LONG * 0.36), b = pos(s + LONG * 0.36);
-        q.setFromAxisAngle(YUP, Math.atan2(b[0] - a[0], b[1] - a[1]));
-        m4.compose(v.set((a[0] + b[0]) / 2, DECK, (a[1] + b[1]) / 2), q, S1);
-        for (const im of trains) im.setMatrixAt(i, m4);
+        q.setFromAxisAngle(YUP, Math.atan2(b[0] - a[0], b[1] - a[1]) + (i % CARS === CARS - 1 ? Math.PI : 0)); // the last one looks back
+        v.set((a[0] + b[0]) / 2, DECK, (a[1] + b[1]) / 2); trains.put(KIND[i % CARS], v, m4.compose(v, q, S1), stripe);
       }
-      for (const im of trains) im.instanceMatrix.needsUpdate = true;
+      trains.end();
     };
     run(0);
     w.movers.push((t) => run(t));
@@ -503,7 +582,8 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
 
   // ---------- the stadium: a full bowl under a ring roof, on its own land by the sea ----------
   if (plan.stadium) {
-    const site = plan.stadium, [ox, oz] = site.place.at(site.depth / 2, 0), facing = site.place.turn(0, 0) - Math.PI / 2, N = low ? 28 : 44;
+    const site = plan.stadium, [ox, oz] = site.place.at(site.depth / 2, 0), facing = site.place.turn(0, 0) - Math.PI / 2;
+    stand("stadium", 260, [{ place: rigid(ox, oz, facing), x: 0, y: ROAD_Y, z: 0 }]);
     within(site.place, () => {
       G.pave.ground(0, -site.length / 2, site.depth, site.length / 2, ROAD_Y);
       for (const s of [-1, 1]) {
@@ -512,30 +592,14 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
         spareLot({ x0: site.depth - 22, z0: s > 0 ? site.length / 2 - 26 : -site.length / 2 + 7, x1: site.depth - 2, z1: s > 0 ? site.length / 2 - 7 : -site.length / 2 + 26, fx: 1, fz: 0 }, 0);
       }
       linkRoad(0, 2);
-      for (const s of [-1, 1]) for (let x = 6; x < site.depth - 4; x += 9) { tree(x, s * (site.length / 2 - 3), 1.2, "tree", ROAD_Y); if (x % 2) lamp(x, s * (site.length / 2 - 6), 0, 0, ROAD_Y); }
+      for (const s of [-1, 1]) for (let x = 6; x < site.depth - 4; x += 9) { if (Math.abs(x - site.depth / 2) > 17) tree(x, s * (site.length / 2 - 3), 1.2, "tree", ROAD_Y); if (x % 2 && Math.abs(x - site.depth / 2) > 26) lamp(x, s * (site.length / 2 - 6), 0, 0, ROAD_Y); }
     });
     within(rigid(ox, oz, facing), () => {
-      const ring = (rx: number, rz: number, y: number, a: number) => [Math.cos(a) * rx, y, Math.sin(a) * rz], y = ROAD_Y;
-      const seat = [C("#c8372d"), C("#e3e0d8")], wall = C("#d4d0c7"), roof = C("#f1f1ee"), glass = C("#5d7b8f");
-      for (let i = 0; i < N; i++) {
-        const a1 = (i / N) * 6.2832, a0 = ((i + 1) / N) * 6.2832, am = (a0 + a1) / 2, c = Math.cos(am), s = Math.sin(am), tier = seat[Math.floor((i / N) * 8) & 1];
-        // two tiers of seats, the outer wall with a glazed band, and the roof over the upper tier
-        solid.quad(ring(32, 22, y + 1.4, a1), ring(32, 22, y + 1.4, a0), ring(40, 30, y + 8, a0), ring(40, 30, y + 8, a1), [-c * 0.55, 0.83, -s * 0.55], 0, 0, 1, 1, tier);
-        solid.quad(ring(40, 30, y + 10.5, a1), ring(40, 30, y + 10.5, a0), ring(49, 39, y + 20, a0), ring(49, 39, y + 20, a1), [-c * 0.6, 0.8, -s * 0.6], 0, 0, 1, 1, tier);
-        solid.quad(ring(40, 30, y + 8, a1), ring(40, 30, y + 8, a0), ring(40, 30, y + 10.5, a0), ring(40, 30, y + 10.5, a1), [-c, 0, -s], 0, 0, 1, 1, glass);
-        for (const [y0, y1, k] of [[0, 9, 0], [9, 13, 1], [13, 24, 0]]) solid.quad(ring(51, 41, y + y0, a0), ring(51, 41, y + y0, a1), ring(51, 41, y + y1, a1), ring(51, 41, y + y1, a0), [c, 0, s], 0, 0, 1, 1, k ? glass : i % 2 ? wall : roof);
-        solid.quad(ring(37, 27, y + 25.5, a1), ring(37, 27, y + 25.5, a0), ring(52.5, 42.5, y + 24, a0), ring(52.5, 42.5, y + 24, a1), UP, 0, 0, 1, 1, roof);
-        solid.quad(ring(37, 27, y + 25, a0), ring(37, 27, y + 25, a1), ring(52.5, 42.5, y + 23.6, a1), ring(52.5, 42.5, y + 23.6, a0), [0, -1, 0], 0, 0, 1, 1, wall);
-        if (w.P.lamps && i % 2 === 0) lights.quad(ring(37.2, 27.2, y + 24.2, a1), ring(37.2, 27.2, y + 24.2, a0), ring(37.2, 27.2, y + 25.2, a0), ring(37.2, 27.2, y + 25.2, a1), [-c, 0, -s], 0, 0, 1, 1, C("#fff4d6").clone().multiplyScalar(5));
-      }
-      const turf: number[][] = [[0, y + 1.3, 0]];
-      for (let i = N; i >= 0; i--) turf.push(ring(32.2, 22.2, y + 1.3, (i / N) * 6.2832));
-      G.grass.fan(turf, UP);
-      pitch(0, 0, 47, 29, y + 1.36);
+      const ring = (rx: number, rz: number, y: number, a: number) => [Math.cos(a) * rx, y, Math.sin(a) * rz];
       if (flat) {
         // the bowl's shadow is as round as the bowl
         const place = Batch.place!; Batch.place = null;
-        const rim = Array.from({ length: 20 }, (_, i) => { const r = ring(51, 41, 0, (i / 20) * 6.2832), [x, z] = place.at(r[0], r[2]); return [x, KERB + 0.06, z]; });
+        const rim = Array.from({ length: 20 }, (_, i) => { const r = ring(53, 43, 0, (i / 20) * 6.2832), [x, z] = place.at(r[0], r[2]); return [x, KERB + 0.06, z]; });
         rim.forEach((a, i) => { const b = rim[(i + 1) % 20], dx = sdx * 25, dz = sdz * 25; shade.quad(a, b, [b[0] + dx, b[1], b[2] + dz], [a[0] + dx, a[1], a[2] + dz], UP, 0, 0, 0, 0); });
         Batch.place = place;
       }
@@ -548,25 +612,26 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
     within(site.place, () => {
       solid.box(D / 2 - 1, -4, 0, D + 2, 4.35, L, C("#b4b0a7"));
       linkRoad(0, 0);
+      const red = "#b2492f", cx = D - 9, ship = Math.min(120, L * 0.7) / 2, atWork: { place: Place; x: number; y: number; z: number; colour: string }[] = [], resting: typeof atWork = [];
       for (let z = -L / 2 + 18; z < L / 2 - 12; z += Math.max(26, L / 4.6)) {
-        const red = C("#c8442c"), cx = D - 9;
-        for (const [sx, sz] of [[-6, -9], [-6, 9], [6, -9], [6, 9]]) solid.box(cx + sx, 0.35, z + sz, 1.3, 30, 1.3, red);
-        for (const sx of [-6, 6]) solid.box(cx + sx, 12, z, 1.2, 1.2, 19.3, red, true);
-        for (const sz of [-4, 4]) solid.box(cx + 5, 30.3, z + sz, 62, 1.8, 1.4, red, true);
-        solid.box(cx - 16, 32.1, z, 8, 4, 7, C("#e6e3dc"), true);
-        solid.box(cx - 4, 32.1, z, 1.2, 12, 1.2, red);
-        add("beacon", new THREE.Vector3(cx - 4, 44.6, z));
-        shadowOf(cx, z, 13, 19, 31);
+        // cranes beside the ship have their boom down over it, the others keep it lifted
+        (Math.abs(z) < ship - 12 ? atWork : resting).push({ place: site.place, x: cx, y: 0.35, z, colour: red });
+        add("beacon", new THREE.Vector3(cx + 3.4, 48.8, z));
+        for (const x of [-4, -16]) add("pool", new THREE.Vector3(cx + x, 0.42, z), Q, new THREE.Vector3(3.4, 1, 3.4));
+        for (const x of [-9, 6]) for (const s of [-1, 1]) shadowOf(cx + x, z + s * 8, 1.3, 1.3, 30);
+        for (const s of [-1, 1]) shadowOf(cx - 1.5, z + s * 8, 15, 0.8, 30);
       }
+      for (const x of [-9.3, -8.7, 5.7, 6.3]) G.marks.ground(cx + x - 0.06, -L / 2 + 3, cx + x + 0.06, L / 2 - 3, 0.38, C("#4a4643")); // the rails they roll on
+      stand("crane", 260, atWork); stand("craneUp", 260, resting);
       // the yard: rows of stacked containers with aisles between
       let row = 0;
-      for (let x = D - 30; x > 26; x -= row % 5 === 4 ? 9.5 : 2.75, row++) for (let z = -L / 2 + 8; z < L / 2 - 14; z += 12.8) {
+      const boxes: typeof atWork = [];
+      for (let x = D - 36; x > 26; x -= row % 5 === 4 ? 9.5 : 2.75, row++) for (let z = -L / 2 + 8; z < L / 2 - 14; z += 12.8) {
         const high = Math.floor(rnd() * 5);
-        if (!high) continue;
-        if (high > 1) solid.box(x, 0.35, z + 6.1, 2.45, (high - 1) * 2.6, 12.2, C(pick(BOXES)));
-        solid.box(x, 0.35 + (high - 1) * 2.6, z + 6.1, 2.45, 2.6, 12.2, C(pick(BOXES)));
+        for (let k = 0; k < high; k++) boxes.push({ place: site.place, x, y: 0.35 + k * 2.61, z: z + 6.1, colour: pick(BOXES) });
         if (high > 2) shadowOf(x, z + 6.1, 2.45, 12.2, high * 2.6);
       }
+      stand("container", 0, boxes);
       for (const s of [-1, 1]) part("blank", null, -1, 11, 0.35, s * L * 0.27, 15, 9, Math.min(40, L * 0.3), C(pick(SHED)), C("#8d8a86"));
       for (let z = -L / 2 + 10; z < L / 2 - 6; z += 26) lamp(D - 24, z, 0, 0, 0.35);
     });
@@ -576,15 +641,7 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
 
   // ---------- the airport: on the mainland beside the city; its planes take off, fly round and land ----------
   if (plan.airport) {
-    const site = plan.airport, L = site.length, D = site.depth, y = ROAD_Y - 0.02, z0 = -L / 2, z1 = L / 2, taxi = 52, rx = 84, gates = [-34, 0, 34];
-    // aircraft, nose toward +z
-    const sides = low ? 6 : 10, parts: THREE.BufferGeometry[] = [];
-    const tube = new THREE.CylinderGeometry(1.9, 1.9, 30, sides); tube.rotateX(Math.PI / 2); parts.push(tube);
-    const nose = new THREE.ConeGeometry(1.9, 5.5, sides); nose.rotateX(Math.PI / 2); nose.translate(0, 0, 17.7); parts.push(nose);
-    const tail = new THREE.ConeGeometry(1.9, 8, sides); tail.rotateX(-Math.PI / 2); tail.translate(0, 0.5, -19); parts.push(tail);
-    parts.push(new THREE.BoxGeometry(33, 0.4, 4.6).translate(0, -0.7, -0.5), new THREE.BoxGeometry(12.5, 0.3, 2.8).translate(0, 0.9, -19), new THREE.BoxGeometry(0.4, 6.2, 3.8).translate(0, 3.6, -19.4));
-    for (const s of [-1, 1]) { const e = new THREE.CylinderGeometry(1, 1, 3.8, sides); e.rotateX(Math.PI / 2); e.translate(s * 6, -1.8, 1); parts.push(e); }
-    const planeGeo = mergeGeometries(parts.map((g) => g.toNonIndexed()))!, white = new THREE.MeshStandardMaterial({ color: "#f4f3ef", roughness: 0.35, metalness: 0.3 }), SIZE = 0.72;
+    const site = plan.airport, L = site.length, D = site.depth, y = ROAD_Y - 0.02, z0 = -L / 2, z1 = L / 2, taxi = 52, rx = 84, gates = GATES;
     within(site.place, () => {
       G.grass.ground(0, z0, D, z1, y);
       linkRoad(0, 4);
@@ -598,22 +655,24 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       for (let z = z0 + 20; z < z1 - 30; z += 9) mark(true, taxi, 0.12, z, z + 4.5, YELLOW, y + 0.06);
       if (w.P.lamps) { const bright = C("#ffe9b8").clone().multiplyScalar(5); for (let z = z0 + 12; z < z1 - 11; z += 14) for (const s of [-1, 1]) lights.ground(rx + s * 13.6 - 0.45, z, rx + s * 13.6 + 0.45, z + 0.9, y + 0.08, bright); }
       // terminal, control tower, two hangars
-      part("ribbon", null, -1, 8, y, 0, 11, 9.5, 88, C("#dedbd3"), C("#8d8a86"));
-      part("glass", null, -1, 8, y, -54, 5, 26, 5, C(GLASS[0]), C("#59606a"));
-      part("glass", null, -1, 8, y + 26, -54, 8, 3.6, 8, C(GLASS[6]), C("#3a3f46"));
-      add("beacon", new THREE.Vector3(8, y + 30.6, -54));
-      for (const z of [82, 112]) if (z < z1 - 20) part("blank", null, -1, 15, y, z, 22, 11, 24, C(pick(SHED)), C("#8d8a86"));
+      shadowOf(7.8, 0, 19, 92, 11); shadowOf(7.5, -52, 9, 12, 4.6); shadowOf(7.5, TOWER_Z, 4, 4, 30); shadowOf(7.5, TOWER_Z, 9, 9, 33);
+      add("beacon", new THREE.Vector3(7.5, y + 38.9, TOWER_Z));
+      const sheds = [82, 112].filter((z) => z < z1 - 20);
+      if (sheds.length) G.asphalt.ground(26, 68, taxi - 5, sheds[sheds.length - 1] + 14, y + 0.04);
+      for (const z of sheds) { shadowOf(15, z, 22, 24, 9.5); footOf(15, z, 22, 24, 9, -1); }
+      footOf(7.8, 0, 11, 88, 10, -1);
+      const wide = new THREE.Vector3(5, 1, 5); for (const z of [-51, -17, 17, 51]) add("pool", new THREE.Vector3(31, y + 0.1, z), Q, wide); // under the floodlight masts
+      stand("airport", 220, [{ place: site.place, x: 0, y, z: 0 }]); stand("hangar", 160, sheds.map((z) => ({ place: site.place, x: 15, y, z })));
       for (const z of gates) shadowOf(32, z, 24, 24, 2.2);
     });
     const heading = -site.place.turn(0, 0);
-    for (const z of gates) {
-      const m = new THREE.Mesh(planeGeo, white), [x, wz] = site.place.at(32, z);
-      m.position.set(x, y + 2.7, wz); m.rotation.y = heading - Math.PI / 2; m.scale.setScalar(SIZE); m.castShadow = true; scene.add(m);
-    }
+    const SIZE = 0.8, size = new THREE.Vector3(SIZE, SIZE, SIZE), COLOURS = ["#1c4e80", "#b3272d", "#0f7a6c"].map((c) => new THREE.Color(c));
+    const planes = new Crowd(w, bigKit(), { parked: gates.length, taxi: 3, flying: 3 }, [1, 3, 6][w.tier.detail], [40, 90, 190][w.tier.detail], (m) => { m.castShadow = m.name.includes("parked"); });
+    const waiting = gates.map((z) => { const [x, wz] = site.place.at(32, z), at = new THREE.Vector3(x, y + 0.04, wz); return { at, m: new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromAxisAngle(YUP, heading - Math.PI / 2), size) }; });
 
     // One trip, as points in the airport's own frame: [x, height, z, speed there]. Out of the taxiway, along the
     // runway and up, once round the city over the sea, down to the runway again, and back along the taxiway.
-    const [ax, az] = site.place.at(0, 0), far = Math.hypot(ax, az), R = plan.reach + 190, up = 150;
+    const [ax, az] = site.place.at(0, 0), far = Math.hypot(ax, az), R = plan.reach + 190, up = 150 + plan.reach * 0.3; // high enough to pass over the opening view, not through it
     const trip: [number, number, number, number][] = [[taxi, 0, z0 + 40, 9], [taxi, 0, z0 + 22, 7], [taxi + 14, 0, z0 + 19, 6], [rx - 5, 0, z0 + 21, 6], [rx, 0, z0 + 34, 8], [rx, 0, z0 + 90, 34], [rx, 0, L * 0.1, 56], [rx, 7, L * 0.3, 62], [rx, 48, z1 + 130, 66]];
     for (let k = 0; k <= 8; k++) { const a = 0.95 + (k / 8) * (Math.PI * 2 - 1.9); trip.push([-far + Math.cos(a) * R, k === 0 ? up * 0.8 : k === 8 ? up * 0.72 : up, Math.sin(a) * R, 66]); }
     trip.push([rx, 46, z0 - 230, 60], [rx, 9, z0 - 40, 56], [rx, 0, z0 + 46, 52], [rx, 0, L * 0.1, 26], [rx, 0, z1 - 60, 9], [rx - 4, 0, z1 - 34, 6], [taxi + 14, 0, z1 - 31, 6], [taxi + 1, 0, z1 - 36, 6], [taxi, 0, z1 - 56, 10], [taxi, 0, 0, 13]);
@@ -641,21 +700,26 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
       for (let k = 0; k < TICKS; k += 3) near = Math.min(near, when[k].distanceToSquared(when[(k + a) % TICKS]), when[k].distanceToSquared(when[(k + b) % TICKS]), when[(k + a) % TICKS].distanceToSquared(when[(k + b) % TICKS]));
       if (near > widest) { widest = near; lag = [(a / TICKS) * cycle, (b / TICKS) * cycle]; }
     }
-    const planes = new THREE.InstancedMesh(planeGeo, white, 3);
-    planes.name = "planes"; planes.frustumCulled = false; planes.userData.dynamic = true; planes.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(planes);
-    const here = new THREE.Vector3(), behind = new THREE.Vector3(), ahead = new THREE.Vector3(), tilt = new THREE.Euler(0, 0, 0, "YXZ"), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), size = new THREE.Vector3(SIZE, SIZE, SIZE);
+    // the city's shadows stay where they are, so a plane that moves brings its own
+    const under = new THREE.InstancedMesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: planeShadow(), transparent: true, opacity: w.mode === "day" ? 0.55 : w.mode === "evening" ? 0.4 : 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 3);
+    under.name = "under planes"; under.frustumCulled = false; under.userData.dynamic = true; under.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(under);
+    const here = new THREE.Vector3(), flat3 = new THREE.Vector3(), behind = new THREE.Vector3(), ahead = new THREE.Vector3(), tilt = new THREE.Euler(0, 0, 0, "YXZ"), q = new THREE.Quaternion(), m4 = new THREE.Matrix4();
     const fly = (t: number) => {
+      planes.begin(w.eye); waiting.forEach((g, i) => planes.put("parked", g.at, g.m, COLOURS[(i + 1) % 3]));
       [0, ...lag].forEach((late, i) => {
         const s = t + late + 8;
         whereAt(s, here); whereAt(s - 0.9, behind); whereAt(s + 0.9, ahead);
         const a0 = Math.atan2(here.x - behind.x, here.z - behind.z), a1 = Math.atan2(ahead.x - here.x, ahead.z - here.z), dx = ahead.x - behind.x, dz = ahead.z - behind.z, dy = ahead.y - behind.y;
         const bend = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)), flying = Math.min(1, here.y / 30);
         // nose along the way it goes, a little up while climbing, wings leaning into the turn
-        tilt.set(-Math.atan2(dy, Math.hypot(dx, dz)) * 0.9, Math.atan2(dx, dz), -bend * 1.6 * flying);
-        here.y += y + 2.7;
-        planes.setMatrixAt(i, m4.compose(here, q.setFromEuler(tilt), size));
+        const slant = Math.atan2(dy, Math.hypot(dx, dz)); // on the way down the nose stays nearly level, as an airliner's does
+        tilt.set(-(slant > 0 ? slant * 0.9 : slant * 0.15 + Math.min(0.05, -slant) * flying), Math.atan2(dx, dz), -bend * 1.6 * flying);
+        const kind = here.y > (dy < 0 ? 46 : 14) ? "flying" : "taxi"; // wheels in once it has climbed a little, out again on the way down
+        const near = Math.max(0, 1 - here.y / 26), slope = here.y / Math.max(0.25, w.keyDir.y); // gone once it is well up
+        under.setMatrixAt(i, m4.compose(flat3.set(here.x - w.keyDir.x * slope, y + 0.09, here.z - w.keyDir.z * slope), q.setFromAxisAngle(YUP, tilt.y), behind.setScalar(SIZE * near)));
+        here.y += y + 0.04; planes.put(kind, here, m4.compose(here, q.setFromEuler(tilt), size), COLOURS[i]);
       });
-      planes.instanceMatrix.needsUpdate = true;
+      planes.end(); under.instanceMatrix.needsUpdate = true;
     };
     fly(0);
     w.movers.push((t) => fly(t));
@@ -701,17 +765,28 @@ export function buildTown(w: World, mats: Mats, plan: TownPlan) {
   };
   put(G.pave, mats.pavement, "pavements", { order: ORDER.pavement });
   // mown lawns are a fresher green than the rough grass of the shore
-  const mown = mats.grass.clone(); mown.color.setRGB(0.5, 0.86, 0.36);
-  const lots = mats.asphalt.clone();
+  const mown = uneven(mats.grass.clone(), 0.9); mown.color.setRGB(0.5, 0.86, 0.36);
+  const lots = uneven(mats.asphalt.clone(), 1);
   put(G.grass, mown, "lawns", { order: ORDER.lawn });
   put(G.asphalt, lots, "tarmac", { order: ORDER.lawn });
   put(G.marks, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), "road-markings", { order: ORDER.marks });
   put(G.water, new THREE.MeshStandardMaterial({ color: w.mode === "day" ? "#3f7f93" : "#1d3a4f", roughness: 0.08, metalness: 0.2, envMapIntensity: 1.6 }), "ponds", { order: ORDER.marks });
   for (const style of Object.keys(F) as StyleName[]) put(F[style], facadeMaterial(w, life, style), `walls-${style}`, { cast: true, alive: true });
-  put(roofs, partMaterial(w, life, { roughness: 0.92 }), "roofs", { cast: true, alive: true });
-  put(bands, partMaterial(w, life, { roughness: 0.6, glow: 1.1 }), "language-bands", { alive: true });
-  put(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }), "structures", { cast: true });
+  put(roofs, partMaterial(w, life, { roughness: 0.92, roof: true }), "roofs", { cast: true, alive: true });
+  put(bands, partMaterial(w, life, { roughness: 0.7, glow: 0.45 }), "language-bands", { alive: true });
+  const built = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
+  built.customProgramCacheKey = () => "weathered"; built.onBeforeCompile = (sh) => weather(sh);
+  put(solid, built, "structures", { cast: true });
   put(lights, new THREE.MeshBasicMaterial({ vertexColors: true }), "lights", { receive: false });
+  {
+    const soft = new THREE.MeshBasicMaterial({ color: "#05070c", transparent: true, opacity: w.mode === "day" ? 0.5 : 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    soft.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, life.uniforms);
+      sh.vertexShader = "uniform sampler2D uLife;\nuniform float uLifeN;\nattribute float aBuilding;\nvarying float vNear;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n  vNear = uv.y * (aBuilding < -0.5 ? 1.0 : step(0.02, texture2D(uLife, vec2((aBuilding + 0.5) / uLifeN, 0.5)).r));");
+      sh.fragmentShader = "varying float vNear;\n" + sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n  diffuseColor.a *= vNear * vNear;");
+    };
+    put(contact, soft, "contact-shade", { receive: false });
+  }
   if (flat) put(shade, new THREE.MeshBasicMaterial({
     color: w.mode === "day" ? "#0d1420" : "#0a0f1e", transparent: true, opacity: w.mode === "day" ? 0.36 : 0.42, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,

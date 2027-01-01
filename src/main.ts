@@ -11,6 +11,7 @@ import { buildWorld } from "./world/world";
 import { openShare, PICTURE } from "./share";
 import { addressOf, describeBuilding, nameOf, setupGallery, showCity, showCompare, showNumbers, placeTags } from "./ui";
 import { Playback } from "./playback";
+import { Ride } from "./ride";
 
 const BASE = import.meta.env.BASE_URL;
 const params = new URLSearchParams(location.search);
@@ -53,6 +54,8 @@ let tier = TIERS[quality];
 
 // weak cards also skip the frosted-glass panels: blurring what is behind them has to be redone on every frame
 document.body.classList.toggle("lean", quality === "low");
+// someone who asked for less motion sees a still city: no trains to ride
+document.body.classList.toggle("calm", matchMedia("(prefers-reduced-motion: reduce)").matches || params.get("still") !== null);
 
 const loading = document.getElementById("loading")!;
 const loadingText = document.getElementById("loading-text")!;
@@ -63,13 +66,16 @@ const setLoading = (text: string | null) => {
 
 // ---------- renderer, camera, controls ----------
 const renderer = new THREE.WebGLRenderer({ antialias: params.get("aa") !== "0", stencil: true, powerPreference: "high-performance" });
-/** full sharpness for this level: what is shown whenever the view is at rest */
-const restRatio = () => Math.min(devicePixelRatio, touch ? Math.max(tier.pixelRatio, 1.5) : tier.pixelRatio);
+/** the sharpness of a view at rest. Full, except on the lowest level in a big window: there it gives way a little, at most 15%. */
+const restRatio = () => {
+  const full = Math.min(devicePixelRatio, touch ? Math.max(tier.pixelRatio, 1.5) : tier.pixelRatio);
+  return quality === "low" && !touch ? Math.min(full, Math.max(0.85, Math.sqrt(1.3e6 / (innerWidth * innerHeight)))) : full;
+};
 /** While the view is being turned, the lowest level draws a little coarser on big screens so the turning stays smooth. */
-const COARSEST = 0.8;
+const COARSEST = 0.75;
 function startRatio() {
   const r = restRatio();
-  return quality === "low" && !touch ? Math.max(Math.min(r, COARSEST), Math.min(r, Math.sqrt(1.15e6 / (innerWidth * innerHeight)))) : r;
+  return quality === "low" && !touch ? Math.max(Math.min(r, COARSEST), Math.min(r, Math.sqrt(0.95e6 / (innerWidth * innerHeight)))) : r;
 }
 renderer.setPixelRatio(startRatio());
 renderer.setSize(innerWidth, innerHeight);
@@ -147,28 +153,30 @@ async function load(slug: string, nextMode: Mode, keepCamera: boolean, push = fa
   composer = makeComposer(next);
   if (!keepCamera) {
     endFlight();
+    ride.stop();
     controls.target.copy(next.LOOK);
     // tall screens: step back less than the full fit, and look down more steeply so the island fills the height
     const f = fitScreen(), off = next.camPos.clone().sub(next.LOOK);
     if (f > 1) { off.multiplyScalar(Math.sqrt(f)); off.y *= 1.9; }
     controls.minDistance = 25;
     controls.maxDistance = 1400 * next.k;
-    // arrive from the air: start further out and glide down to the usual view
+    // arrive over the water: start further out, low and a little to the side, so the skyline turns and rises as you come in
     const homePos = next.LOOK.clone().add(off);
-    if (motion) { camera.position.copy(next.LOOK).addScaledVector(off, 1.65); arriving = homePos; }
+    if (motion) { camera.position.copy(next.LOOK).add(off.clone().applyAxisAngle(camera.up, 0.32).multiplyScalar(1.9)); camera.position.y = next.LOOK.y + off.length() * 0.3; arriving = homePos; }
     else camera.position.copy(homePos);
   }
   controls.update();
   if (old) disposeScene(old.scene);
   showCity(city, next, mode, unlockAll, backTo);
   playback.attach(city, next);
+  ride.dress();
   redrawShadows();
   syncModeButtons();
   hover.last = -1;
   tip.hidden = true;
   requestRender();
   setLoading(null);
-  if (arriving) { fly(arriving, 2200); arriving = null; }
+  if (arriving) { fly(arriving, quality === "low" ? 2200 : 3400); arriving = null; }
   writeUrl(push);
 }
 let currentSlug = "";
@@ -345,7 +353,10 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") showTravel(false); 
 
 // ---------- time of day ----------
 const modeButtons = [...document.querySelectorAll<HTMLButtonElement>(".modes button")];
-function syncModeButtons() { for (const b of modeButtons) { b.setAttribute("aria-checked", String(b.dataset.m === mode)); b.disabled = false; } }
+function syncModeButtons() {
+  document.body.classList.toggle("daylight", mode === "day");
+  for (const b of modeButtons) { b.setAttribute("aria-checked", String(b.dataset.m === mode)); b.disabled = false; }
+}
 for (const b of modeButtons) b.addEventListener("click", async () => {
   if (b.dataset.m === mode || !city) return;
   modeChosen = true;
@@ -387,7 +398,7 @@ const hitPoint = new THREE.Vector3(), turnedRay = new THREE.Ray();
 /** finds the building under the pointer and shows its card; held = the card stays, with a link (for fingers). Returns the building, or -1 */
 function pickBuilding(held = false): number {
   hover.pending = false;
-  if (!world || !city || playback.active) { tip.hidden = true; return -1; }
+  if (!world || !city || playback.active || ride.active) { tip.hidden = true; return -1; }
   pointer.set((hover.x / innerWidth) * 2 - 1, -(hover.y / innerHeight) * 2 + 1);
   ray.setFromCamera(pointer, camera);
   // nearest building box the ray passes through
@@ -433,12 +444,27 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  ride.lens();
   if (world) { composer?.dispose(); composer = makeComposer(world); }
   requestRender();
 });
 // ---------- history playback ----------
-const playback = new Playback(() => redrawShadows());
+let shadowsAt = 0, shadowsDue = 0;
+const playback = new Playback(() => {
+  requestRender();
+  const now = performance.now();
+  clearTimeout(shadowsDue);
+  if (quality !== "low" || now - shadowsAt > 400) { shadowsAt = now; redrawShadows(); }
+  else shadowsDue = window.setTimeout(redrawShadows, 400); // and once more when it has stopped
+});
 playback.onNumbers = (commits, files, recent) => { if (city && world) showNumbers(city, world, commits, files, recent); };
+
+// ---------- riding the train ----------
+const ride = new Ride({
+  camera, canvas: renderer.domElement, world: () => world, city: () => city, clock: () => elapsed,
+  begin: () => { endFlight(); playback.today(); playback.asleep = true; controls.enabled = false; tip.hidden = true; showTravel(false); },
+  end: () => { playback.asleep = false; controls.enabled = true; fitScreen(); requestRender(); },
+});
 
 // ---------- keeping it smooth ----------
 // The time between frames is watched in two-second stretches. If the usual gap stays long for three stretches in a
@@ -504,12 +530,15 @@ renderer.setAnimationLoop(() => {
     if (k >= 1) endFlight();
     dirty = true;
   }
-  if (controls.update(dt)) dirty = true;
+  if (!ride.active && controls.update(dt)) dirty = true;
   if (!world) return;
   if (touch && sinceDraw < 1 / 31) return;
   if (motion) {
     elapsed += sinceDraw;
+    ride.clock(sinceDraw);
+    world.eye.copy(camera.position);
     for (const move of world.movers) move(elapsed, sinceDraw);
+    ride.sit();
     dirty = true;
   }
   if (playback.tick(sinceDraw)) dirty = true;
@@ -526,9 +555,10 @@ renderer.setAnimationLoop(() => {
   dirty = false;
   renderer.info.reset();
   const t0 = performance.now();
+  world.plants?.(camera.position);
   if (composer) composer.render(); else renderer.render(world.scene, camera);
   frameMs = performance.now() - t0;
-  const hideTags = playback.active;
+  const hideTags = playback.active || ride.active;
   if (tagsFor !== world || tagsHidden !== hideTags || !lastView.equals(camera.matrixWorld)) {
     placeTags(camera, hideTags);
     lastView.copy(camera.matrixWorld); tagsFor = world; tagsHidden = hideTags;
@@ -561,7 +591,7 @@ function fail(e: Error) {
 start().catch(fail);
 
 // for speed experiments in the console: the live renderer, scene and camera
-(window as any).__dbg = () => ({ renderer, composer, world, camera, THREE });
+(window as any).__dbg = () => ({ renderer, composer, world, camera, controls, THREE, ride, setClock: (t: number) => { elapsed = t; } });
 // numbers for checking speed: open the console and run __stats()
 (window as any).__stats = () => {
   let meshes = 0, instanced = 0, instances = 0;

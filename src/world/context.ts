@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import type { City, CityFile, Mode } from "../types";
 import type { Life } from "./life";
+import type { Train } from "./train";
 
 export interface Preset {
   hdr: string;
@@ -11,6 +12,10 @@ export interface Preset {
   moon?: boolean;
   key: number;
   keyCol: string;
+  /** where the sunlight comes from, if not from the sun in the photo: [degrees from the view, height in degrees] */
+  keyFrom?: [number, number];
+  /** light from the open sky where the sun does not reach: [from above, from below, how much] */
+  fill?: [string, string, number];
   exp: number;
   /** 0 or 1: are windows lit at all */
   lit: number;
@@ -22,15 +27,17 @@ export interface Preset {
   fog: number;
   /** colour of the far haze, and of the sky the sea reflects; left out = taken from the sky photo */
   haze?: [string, string];
+  /** how far above the horizon the sky still melts into the haze (0.3 if left out) */
+  melt?: number;
   /** crisper, more colourful picture (ACES instead of AgX) */
   vivid?: boolean;
 }
 
 export const PRESETS: Record<Mode, Preset> = {
-  // by day the sun stands behind the viewer, who looks in from the sea, and lights the sea front
-  day: { hdr: "kloofendal_48d_partly_cloudy_puresky", bg: 1.0, env: 1.0, sunAz: 132, key: 2.6, keyCol: "#fff3e2", exp: 0.95, lit: 0, lamps: 0, cars: 0.25, bloom: 0, water: "#0d6690", cap: 40, fog: 0.0004, haze: ["#b4c3d6", "#9fc0dc"], vivid: true },
-  evening: { hdr: "belfast_sunset_puresky", bg: 0.4, env: 0.45, sunAz: -34, key: 2.6, keyCol: "#ffa060", exp: 0.8, lit: 1, lamps: 1, cars: 1, bloom: 0.6, water: "#1a3550", cap: 3, fog: 0.00018 },
-  night: { hdr: "qwantani_night_puresky", bg: 0.07, env: 0.12, sunAz: -26, moon: true, key: 0.25, keyCol: "#b6c8ff", exp: 1.0, lit: 1, lamps: 1, cars: 1, bloom: 0.8, water: "#0b1a30", cap: 14, fog: 0.0005 },
+  // by day the sun stands to one side: lit walls, shaded walls and shadows across the streets give everything its depth
+  day: { hdr: "kloofendal_48d_partly_cloudy_puresky", bg: 1.0, env: 0.72, sunAz: 132, keyFrom: [106, 33], key: 3.9, keyCol: "#ffedd2", exp: 0.95, lit: 0, lamps: 0, cars: 0.25, bloom: 0, water: "#0d6690", cap: 40, fog: 0.00062, haze: ["#a6c6e6", "#94bfe4"], melt: 0.15, vivid: true },
+  evening: { hdr: "belfast_sunset_puresky", bg: 0.44, env: 0.26, sunAz: -34, keyFrom: [-98, 21], key: 4.3, keyCol: "#ffb87c", fill: ["#93a5bf", "#57504a", 0.95], exp: 0.82, lit: 1, lamps: 1, cars: 1, bloom: 0.6, water: "#1a3550", cap: 3, fog: 0.00085, haze: ["#d8935f", "#e3a67e"], melt: 0.2, vivid: true },
+  night: { hdr: "qwantani_night_puresky", bg: 0.07, env: 0.12, sunAz: -26, moon: true, keyFrom: [-60, 34], key: 0.32, keyCol: "#b6c8ff", exp: 1.0, lit: 1, lamps: 1, cars: 1, bloom: 0.8, water: "#0b1a30", cap: 14, fog: 0.0008 },
 };
 
 /** A building the viewer can point at: its file(s) and the meshes that make it up. */
@@ -59,11 +66,19 @@ export interface World {
   k: number;
   LOOK: THREE.Vector3;
   camPos: THREE.Vector3;
+  /** towards the sun seen in the sky, and towards the light that falls on the city */
   sunDir: THREE.Vector3;
+  keyDir: THREE.Vector3;
   inst: Record<string, InstRow[]>;
   buildings: Building[];
   /** things that move, updated each frame */
   movers: ((t: number, dt: number) => void)[];
+  /** where the viewer is: set before the movers run */
+  eye: THREE.Vector3;
+  /** boats to launch once all are known */
+  boats: { kind: "sailing" | "moored" | "yacht" | "cargo0" | "cargo1" | "cargo2" | "ferry"; x: number; z: number; heading: number; L: number; speed: number; colour: string }[];
+  /** turns the trees around the viewer into models: call it before drawing */
+  plants: ((eye: THREE.Vector3) => void) | null;
   /** materials shared within this build, so meshes that look alike can be merged into one draw */
   shared: Map<string, THREE.Material>;
   /** how much the device can draw: see TIERS */
@@ -71,8 +86,10 @@ export interface World {
   tier: Tier;
   /** building heights and lights over time; made once the buildings exist */
   life: Life | null;
+  /** the train and its front seat, in a city that has a railway */
+  train: Train | null;
   /** the sky's colour at the horizon and high up (set when the sky is loaded) */
-  sky: { horizon: THREE.Color; zenith: THREE.Color };
+  sky: { horizon: THREE.Color; zenith: THREE.Color; /** the light of the whole sky (lowest level only, see lean.ts) */ light?: THREE.Vector3[] };
   /** land kept free of trees, rocks, jetties and boats: a landmark stands there */
   sites: { inside: (x: number, z: number, pad: number) => boolean }[];
 }
@@ -84,7 +101,7 @@ export type Quality = "high" | "mid" | "low";
 
 /**
  * What each quality level draws. Weak graphics cards are limited by how many shapes they draw, not by pixels,
- * so "low" draws the city once (no sea mirror, no shadow pass, no glow pass) with simple trees.
+ * so "low" draws the city once (no sea mirror, no glow pass) with simple trees. Its shadows are drawn once and kept.
  */
 export interface Tier {
   /** the sea mirrors the city by drawing it a second time */
@@ -101,7 +118,7 @@ export interface Tier {
 export const TIERS: Record<Quality, Tier> = {
   high: { mirror: true, shadowMap: 4096, post: true, msaa: 4, pixelRatio: 2, detail: 2 },
   mid: { mirror: false, shadowMap: 2048, post: true, msaa: 0, pixelRatio: 1.25, detail: 1 },
-  low: { mirror: false, shadowMap: 0, post: false, msaa: 0, pixelRatio: 1, detail: 0 },
+  low: { mirror: false, shadowMap: 2048, post: false, msaa: 0, pixelRatio: 1, detail: 0 },
 };
 
 /** one material per look: the same key always returns the same material in this build */

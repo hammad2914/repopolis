@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
+  <div class="scrim"></div>
   <div id="loading"><div class="spin"></div><p id="loading-text">Building the island…</p></div>
 
   <section id="welcome" class="welcome" aria-labelledby="welcome-title" hidden>
@@ -64,6 +65,7 @@
 
   <div class="tools">
     <button id="travel" type="button" aria-expanded="false" aria-controls="neighbours" hidden>Travel</button>
+    <button id="ride-open" type="button" hidden>Ride the train</button>
     <button id="share-open" type="button">Share</button>
   </div>
   <div class="modes sh" role="radiogroup" aria-label="Time of day">
@@ -82,6 +84,15 @@
       <div class="yrs mono" id="yrs"></div>
     </div>
   </footer>
+
+  <section id="ride" class="ride" aria-label="Train ride" hidden>
+    <a id="ride-left" class="see none" target="_blank" rel="noopener"></a>
+    <p id="ride-stop"></p>
+    <a id="ride-right" class="see none" target="_blank" rel="noopener"></a>
+    <button id="ride-end" type="button">Get off</button>
+  </section>
+  <p class="ride-hint sh">Drag to look around</p>
+  <div id="curtain"></div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

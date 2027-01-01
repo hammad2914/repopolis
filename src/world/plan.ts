@@ -8,6 +8,7 @@
 import type { City } from "../types";
 import { features, turbineCount, type FeatureKey } from "../profile";
 import { hashString, makeRand } from "./context";
+import { heightOf } from "./life";
 
 /** a usual city block including its pavements, a street, an avenue (with its planted middle), a pavement */
 export const BLOCK = 44, STREET = 11, AVENUE = 19, WALK = 3.2;
@@ -19,7 +20,9 @@ export const PER_HOUSE = 16, PER_FLATS = 200, FIRST_HOUSES = 1600;
 export const FRONT = 0.74;
 
 /** side of the footprint from the size of the code: 10 m for a few KB, 26 m for tens of MB */
-export const sideOf = (bytes: number) => Math.min(26, 10 + 1.15 * Math.log2(1 + bytes / 8192));
+const codeSide = (bytes: number) => Math.min(26, 10 + 1.15 * Math.log2(1 + bytes / 8192));
+/** the footprint a building really gets: a tall one is never so thin that it looks like a needle */
+export const sideOf = (f: { size: number; commits: number }) => Math.max(codeSide(f.size), Math.min(24, heightOf(f.commits) / 5));
 
 /** where a point of a flat drawing ends up in the world, and how far the drawing is turned there */
 export interface Place { at: (x: number, z: number) => [number, number]; turn: (x: number, z: number) => number }
@@ -126,7 +129,7 @@ export function planTown(city: City, unlockAll = false): TownPlan {
   const order = files.map((_, i) => i).sort((a, b) => files[b].commits - files[a].commits || files[b].size - files[a].size).slice(0, city.profile ? MAX_REPOS : MAX_FILES);
   const flagships = order.length >= 60 ? 3 : order.length >= 6 ? 1 : 0;
   const byLots: Record<number, number[]> = { 1: [], 2: [], 4: [], 6: [] };
-  order.forEach((fi, k) => { const side = sideOf(files[fi].size); byLots[k < flagships ? 1 : side <= 14 ? 6 : side <= 18 ? 4 : 2].push(fi); });
+  order.forEach((fi, k) => { const side = sideOf(files[fi]); byLots[k < flagships ? 1 : side <= 14 ? 6 : side <= 18 ? 4 : 2].push(fi); });
   let repoBlocks: Use[] = [];
   for (const lots of [1, 2, 4, 6] as const) for (let k = 0; k < byLots[lots].length; k += lots) {
     const items = byLots[lots].slice(k, k + lots);

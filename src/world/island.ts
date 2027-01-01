@@ -1,15 +1,14 @@
 // The island: coast outline, beaches, lagoon, one hill, waterfronts, jetties, lighthouses, marina.
 // Every stretch of coast gets its own character, and the seed moves them a little so no two repos match.
 import * as THREE from "three";
-import { Water } from "three/addons/objects/Water.js";
 import { add, isClear, ORDER, pickOf, ryQ, S1, shared, type World } from "./context";
-import { waterNormals, type Mats } from "./materials";
+import { uneven, type Mats } from "./materials";
 import { FRONT, type TownPlan } from "./plan";
 import { sailboat, yacht } from "./ships";
 
-export const GREENS = ["#4f7d3f", "#5e8a45", "#3f6b37", "#6b8f4a", "#4a7442", "#7a9a52"];
+export const GREENS = ["#4d6b3c", "#5a7442", "#425f36", "#66794a", "#4b683f", "#707f50"];
 const DARK_GREENS = ["#2f5a2c", "#355f30", "#2a4f2a", "#3e6a35", "#456f3a"];
-const UMB = ["#f4f1ea", "#1f6fb2", "#d9442f", "#f2b632", "#2a9d8f", "#f4f1ea"];
+const UMB = ["#ece7db", "#5f7f9b", "#b5604f", "#d1b478", "#e4dccb", "#ece7db"];
 
 type ZoneKey = "port" | "busy" | "quiet" | "head" | "calm" | "modern2" | "mount" | "modern" | "wild";
 
@@ -98,130 +97,6 @@ function ring(w: World, rIn: (a: number) => number, rOut: (a: number) => number,
   return m;
 }
 
-/**
- * The sea's surface: a disc made of rings that are small near the island and grow towards the horizon.
- * It used to be one sheet of two 60 km triangles. Weak graphics cards work out depth and position across such a
- * huge triangle imprecisely, and differently on every frame as the camera turns: the water and the waterline
- * jumped about. Measured on an NVIDIA NVS 310: with the sheet, up to 10% of the picture changed from one frame to
- * the next; with this disc, nothing visible does. (It lies flat in X/Y like a PlaneGeometry and is turned over by the caller.)
- */
-function seaSurface() {
-  const radii = [0];
-  for (let r = 60; r < 45000; r *= 1.45) radii.push(r);
-  radii.push(45000);
-  const N = 96, pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
-  for (const r of radii) for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2, x = Math.cos(a) * r, y = Math.sin(a) * r;
-    pos.push(x, y, 0); nor.push(0, 0, 1); uv.push(x / 60000 + 0.5, y / 60000 + 0.5);
-  }
-  for (let k = 0; k < radii.length - 1; k++) for (let i = 0; i < N; i++) {
-    const p = k * N + i, q = k * N + ((i + 1) % N);
-    idx.push(p, p + N, q, q, p + N, q + N);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
-/**
- * The sea without a mirror pass: the sky is reflected from the environment map, ripples are two scrolling
- * layers of a wave normal map, and the sun's glint comes from the ordinary light. Costs one flat quad.
- */
-function cheapSea(w: World) {
-  const time = { value: 4 };
-  const mat = new THREE.MeshStandardMaterial({ color: w.P.water, roughness: 0.16, metalness: 0, envMapIntensity: 1.5 });
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = time;
-    sh.uniforms.uWaves = { value: waterNormals() };
-    sh.vertexShader = "varying vec3 vSeaPos;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vSeaPos = (modelMatrix * vec4(position, 1.0)).xyz;");
-    sh.fragmentShader = "uniform float uTime;\nuniform sampler2D uWaves;\nvarying vec3 vSeaPos;\n" + sh.fragmentShader.replace("#include <normal_fragment_maps>", /* glsl */ `
-      vec2 seaUv = vSeaPos.xz;
-      vec3 w1 = texture2D(uWaves, seaUv * 0.011 + vec2(uTime * 0.011, uTime * 0.006)).xyz * 2.0 - 1.0;
-      vec3 w2 = texture2D(uWaves, seaUv * 0.029 - vec2(uTime * 0.008, -uTime * 0.013)).xyz * 2.0 - 1.0;
-      vec3 w3 = texture2D(uWaves, seaUv * 0.0027 + vec2(-uTime * 0.003, uTime * 0.002)).xyz * 2.0 - 1.0;
-      // ripples flatten with distance, or the horizon shimmers
-      float seaFar = clamp(length(vSeaPos - cameraPosition) / 2600.0, 0.0, 1.0);
-      vec2 tilt = (w1.xy + w2.xy * 0.8 + w3.xy * 0.9) * (0.34 - 0.27 * seaFar);
-      normal = normalize((viewMatrix * vec4(normalize(vec3(tilt.x, 1.0, tilt.y)), 0.0)).xyz);
-    `).replace("#include <lights_fragment_end>", /* glsl */ `#include <lights_fragment_end>
-      // a low sun on flat water is a tiny spot hundreds of times too bright, which the glow pass spreads over the whole city: level it off
-      reflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 1.1;
-      reflectedLight.indirectSpecular /= 1.0 + reflectedLight.indirectSpecular / 4.0;
-    `);
-  };
-  const sea = new THREE.Mesh(seaSurface(), mat);
-  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8;
-  sea.userData.dynamic = true; sea.renderOrder = ORDER.sea; sea.name = "sea";
-  w.scene.add(sea);
-  w.movers.push((t) => { time.value = 4 + t; });
-  return sea;
-}
-
-/**
- * The lightest sea, for weak graphics cards: no light maths at all. The sky it reflects is two colours
- * (horizon and overhead), the ripples are two samples of the wave map, the sun leaves a glint.
- */
-function simpleSea(w: World) {
-  const fog = w.scene.fog as THREE.FogExp2, night = w.mode === "night";
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 4 }, uWaves: { value: waterNormals() },
-      uDeep: { value: new THREE.Color(w.P.water).multiplyScalar(night ? 0.5 : 0.75) },
-      uHorizon: { value: w.sky.horizon.clone() }, uZenith: { value: w.sky.zenith.clone() },
-      uSun: { value: w.sunDir.clone() }, uSunCol: { value: new THREE.Color(w.P.keyCol).multiplyScalar(night ? 0.5 : w.mode === "evening" ? 2.4 : 1.6) },
-      uFog: { value: fog.color.clone() }, uFogDensity: { value: fog.density },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vPos;
-      void main() { vec4 p = modelMatrix * vec4(position, 1.0); vPos = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
-    fragmentShader: /* glsl */ `
-      uniform float uTime; uniform sampler2D uWaves;
-      uniform vec3 uDeep, uHorizon, uZenith, uSun, uSunCol, uFog; uniform float uFogDensity;
-      varying vec3 vPos;
-      void main() {
-        vec3 toEye = cameraPosition - vPos; float dist = length(toEye); vec3 v = toEye / dist;
-        vec2 a = texture2D(uWaves, vPos.xz * 0.011 + vec2(uTime * 0.011, uTime * 0.006)).xy * 2.0 - 1.0;
-        vec2 b = texture2D(uWaves, vPos.xz * 0.0031 - vec2(uTime * 0.004, -uTime * 0.003)).xy * 2.0 - 1.0;
-        vec2 tilt = (a + b) * (0.30 - 0.27 * clamp(dist / 1500.0, 0.0, 1.0));
-        vec3 n = normalize(vec3(tilt.x, 1.0, tilt.y));
-        vec3 r = reflect(-v, n); r.y = abs(r.y);
-        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        vec3 sky = mix(uHorizon, uZenith, pow(r.y, 0.55));
-        vec3 col = mix(uDeep, sky, fres) + uSunCol * 0.3 * pow(max(dot(r, uSun), 0.0), 220.0);
-        float f = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-        gl_FragColor = vec4(mix(col, uFog, f), 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const sea = new THREE.Mesh(seaSurface(), mat);
-  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8;
-  sea.userData.dynamic = true; sea.renderOrder = ORDER.sea; sea.name = "sea";
-  w.scene.add(sea);
-  w.movers.push((t) => { mat.uniforms.uTime.value = 4 + t; });
-  return sea;
-}
-
-export function buildSea(w: World) {
-  if (w.tier.detail === 0) return simpleSea(w);
-  if (!w.tier.mirror) return cheapSea(w);
-  const water = new Water(seaSurface(), {
-    textureWidth: 1024, textureHeight: 1024, waterNormals: waterNormals(), sunDirection: w.sunDir.clone(),
-    sunColor: new THREE.Color(w.P.keyCol), waterColor: new THREE.Color(w.P.water), distortionScale: 1.6, fog: true,
-  });
-  // with the sun behind the viewer its plain white light would turn the whole sea grey: let the water colour it
-  if (w.P.vivid) water.material.fragmentShader = water.material.fragmentShader.replace("sunColor * diffuseLight * 0.3 + scatter", "waterColor * (diffuseLight * 1.1 + 0.25) + scatter * 0.8");
-  water.rotation.x = -Math.PI / 2; water.position.y = -0.8;
-  water.material.uniforms.size.value = 3.5; water.material.uniforms.time.value = 4.0;
-  water.userData.dynamic = true; water.renderOrder = ORDER.sea; water.name = "sea";
-  w.scene.add(water);
-  w.movers.push((t) => { water.material.uniforms.time.value = 4 + t * 0.35; });
-  return water;
-}
-
 export function buildIsland(w: World, c: Coast, mats: Mats) {
   const { scene, mode, rnd } = w;
   const { ZONES, zoneOf, zw, R_GRASS, R_SHORE, sq, at, terrainH, plan } = c;
@@ -236,12 +111,6 @@ export function buildIsland(w: World, c: Coast, mats: Mats) {
   ring(w, (a) => plan.cityEdge(a) - 0.5, R_GRASS, (t) => [t, 0.07], 3, mats.grass, { span: [paved[1], paved[0] + TWO] });
   ring(w, R_GRASS, R_SHORE, (t) => [t, 0.04 - Math.pow(t, 1.6) * 0.95], 8, mats.sand);
   ring(w, R_SHORE, (a) => R_SHORE(a) + 40, (t) => [t, -0.91 - t * 5], 4, mats.sand);
-  const lagoonCol = mode === "day" ? [0.25, 0.75, 0.72] : mode === "evening" ? [0.3, 0.55, 0.55] : [0.06, 0.14, 0.2];
-  ring(w, (a) => R_SHORE(a) - 1.5, (a) => R_SHORE(a) + 60, (t) => [t, -0.74, (1 - t) ** 1.7 * (mode === "night" ? 0.35 : 0.62)], 8,
-    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: true }), { colors: () => lagoonCol });
-  const wob5 = (a: number) => Math.sin(a * 15 + 2) * 0.5 + Math.sin(a * 35 + 4) * 0.3 + Math.sin(a * 65 + 6) * 0.2;
-  ring(w, (a) => R_SHORE(a) - 1.2, (a) => R_SHORE(a) + 3.5 + wob5(a) * 1.5, (t) => [t, -0.72, t < 0.25 ? t * 3.2 : (1 - t) * 1.07 * (mode === "night" ? 0.25 : 0.8)], 6,
-    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }), { colors: () => [1, 1, 1] });
 
   // the hill
   const hill = (c as any).hill;
@@ -261,13 +130,13 @@ export function buildIsland(w: World, c: Coast, mats: Mats) {
       let rgb: number[];
       if (y < 1.2) rgb = [0.62, 0.53, 0.4];                                       // sandy foot
       else if (steep > 0.55 || y > hill.h * 0.95) rgb = [0.2 + v, 0.19 + v, 0.16 + v]; // bare rock on cliffs and the top
-      else if (y > hill.h * 0.6) rgb = [0.17 + v, 0.24 + v, 0.11];                    // scrub
-      else rgb = [0.15 + v, 0.24 + v, 0.11];                                          // forest floor
+      else if (y > hill.h * 0.6) rgb = [0.1 + v * 0.7, 0.14 + v * 0.7, 0.065];                    // scrub
+      else rgb = [0.07 + v * 0.6, 0.11 + v * 0.6, 0.05];                                          // forest floor
       col.push(...rgb);
       if (y > 1.6 && y < hill.h * 0.93 && steep < 0.5) treeSpots.push([p.getX(i), p.getY(i), p.getZ(i)]);
     }
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, normalMap: mats.grass.normalMap }));
+    const m = new THREE.Mesh(g, uneven(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, map: mats.grass.map, normalMap: mats.grass.normalMap, color: new THREE.Color(1 / 0.158, 1 / 0.119, 1 / 0.05) }), 1.5));
     m.receiveShadow = m.castShadow = true; m.renderOrder = ORDER.land; scene.add(m);
   }
 
@@ -366,8 +235,7 @@ export function buildIsland(w: World, c: Coast, mats: Mats) {
 
   // trees on the hill
   // fewer, bigger trees read the same from a distance and cost half as much to draw
-  // (on weak cards only a fifth are kept, each a good deal bigger)
-  const hillScale = w.tier.detail === 0 ? 1.55 : w.tier.detail === 1 ? 1.2 : 1;
+  const hillScale = 1.75;
   for (const [x, y, z] of treeSpots) if (rnd() < 0.4) add(w, "hillTree", new THREE.Vector3(x + (rnd() - 0.5) * 2, y - 0.3, z + (rnd() - 0.5) * 2), ryQ(w), new THREE.Vector3(1, 1, 1).multiplyScalar((1.4 + rnd() * 1.0) * hillScale), pickOf(w, DARK_GREENS));
 
   // rocks along the headland, the hill's foot, the wild shore and a few at the port

@@ -3,7 +3,8 @@
 import * as THREE from "three";
 import type { City, CityFile, GalleryEntry, Mode, Profile } from "./types";
 import { ageLevel, type Building, type World } from "./world/context";
-import { cityRank, features, languageColour } from "./profile";
+import type { Sight } from "./world/train";
+import { cityRank, features, languageColour, languageOf } from "./profile";
 import { repoHeight } from "./world/town";
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -65,6 +66,7 @@ function showAddress(text: string, href: string | null) {
 export function showCity(city: City, w: World, mode: Mode, unlockAll = false, backTo: string | null = null) {
   const p = city.profile;
   document.body.classList.toggle("profile", !!p);
+  $("ride-open").hidden = !w.train;
   if (p) {
     showAddress(`github.com/${p.login}`, `https://github.com/${encodeURIComponent(p.login)}`);
     $("city-name").textContent = nameOf(city);
@@ -209,6 +211,10 @@ export function placeTags(camera: THREE.Camera, hidden = false) {
   if (hidden) return;
   // the second label climbs higher when it would sit on top of the first
   const placed: { x: number; y: number; w: number }[] = [];
+  // and no label runs in under the panels: its words go to the other side, or it is left out
+  const words = ["city-name", "sub"].map((id) => { const r = document.createRange(); r.selectNodeContents($(id)); return r.getBoundingClientRect(); }); // the text itself, not its full-width line
+  const panels = [...words, ...[...document.querySelectorAll("#go input, #go button, .nums, .report, .near")].map((e) => e.getBoundingClientRect())].filter((r) => r.width);
+  const covered = (x: number, y: number, w: number) => panels.some((r) => x < r.right + 6 && x + w > r.left - 6 && y - 12 < r.bottom && y + 36 > r.top);
   for (const { b, el } of tags) {
     v.copy(b.top).project(camera);
     el.style.display = v.z > 1 ? "none" : "";
@@ -216,11 +222,26 @@ export function placeTags(camera: THREE.Camera, hidden = false) {
     let rise = 70;
     for (const p of placed) if (x - w < p.x + p.w && p.x - p.w < x + w && Math.abs(y - rise - p.y) < 48) rise = Math.max(rise, y - p.y + 52);
     placed.push({ x, y: y - rise, w });
-    (el.lastElementChild as HTMLElement).style.left = x + w + 12 > innerWidth ? `${-w}px` : ""; // no room on the right: the words go on the left
+    const right = x + w + 12 <= innerWidth && !covered(x, y - rise, w), left = !right && x - w > 12 && !covered(x - w, y - rise, w);
+    if (!right && !left) el.style.display = "none";
+    (el.lastElementChild as HTMLElement).style.left = left ? `${-w}px` : ""; // no room on the right: the words go on the left
     el.style.left = `${x}px`;
     el.style.top = `${y - rise}px`;
     (el.firstElementChild as HTMLElement).style.height = `${rise}px`;
   }
+}
+
+/** one line about something passing the train: a repo (or file), a landmark, or streets of homes */
+export function passing(city: City, w: World, s: Sight): string {
+  const line = (side: string, name: string, about: string, mono = false) => `<span>${side}</span><b${mono ? ' class="mono"' : ""}>${name}</b><small>${about}</small>`;
+  if (s.building !== undefined) {
+    const f = w.buildings[s.building].file, language = languageOf(city, f.path);
+    return line("On your right", esc(f.path.slice(f.path.lastIndexOf("/") + 1)), `<em>${fmt(f.commits)}</em> commit${f.commits === 1 ? "" : "s"}${language ? ` · ${esc(language)}` : ""} · since ${mon(f.born)}`, true);
+  }
+  const unit = city.profile ? "contributions" : "commits";
+  if (s.homes) return line("On your right", s.homes === "houses" ? "Houses" : "Apartment buildings", `one for every ${s.homes === "houses" ? 16 : 200} ${unit}`);
+  const f = features(city).find((x) => x.key === s.feature)!;
+  return line("On your left", f.name, f.unlocked ? `${f.key === "windfarm" && f.level ? `${f.level} · ` : ""}${f.show || fmt(f.have)} ${f.unit}` : `a preview: ${fmt(f.have)} of ${fmt(f.need)} ${f.unit}`);
 }
 
 export function describeBuilding(city: City, w: World, b: Building) {

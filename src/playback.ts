@@ -61,8 +61,13 @@ export class Playback {
 
   get active() { return this.at !== null; }
 
+  /** true while the timeline is put away (during a train ride) */
+  asleep = false;
+  /** back to today */
+  today() { this.playing = false; if (this.at !== null) this.seek(null); }
+
   toggle() {
-    if (!this.city) return;
+    if (!this.city || this.asleep) return;
     if (this.playing) { this.playing = false; this.syncButton(); return; }
     if (this.at === null || this.at >= this.span - 0.01) this.at = this.start;
     this.playing = true;
