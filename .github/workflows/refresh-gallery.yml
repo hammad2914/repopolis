@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   refresh:
+    # only in the main repo: the deploy copy gets the cities with the next push
+    if: github.repository == 'hammad2914/repopolis'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
